@@ -1,13 +1,14 @@
 #include "01_GateItem.h"
 #include "00_Canvas.h"
 #include <QBrush>
+#include <QFont>
 #include <QPainter>
 #include <QPen>
 #include "02_BackEnd/00_ClassStructures/00_Project.h"
 
 namespace
 {
-const double pinRadius = 4.5;
+const double pinRadius = 9.0;
 const QColor fillColour(238, 243, 255);
 const QColor edgeColour(70, 85, 110);
 const QColor selectedColour(47, 125, 246);
@@ -30,6 +31,9 @@ GateItem::GateItem(int instanceIndex, const Definition& definition, Project& pro
     setFlags(ItemIsSelectable | ItemSendsGeometryChanges);
 
     auto* label = new QGraphicsSimpleTextItem(QString::fromStdString(definition.name), this);
+    QFont font = label->font();
+    font.setPixelSize(Board::TextSize);
+    label->setFont(font);
     label->setBrush(textColour);
     const QRectF textBox = label->boundingRect();
     label->setPos((rect().width() - textBox.width()) / 2, (rect().height() - textBox.height()) / 2);

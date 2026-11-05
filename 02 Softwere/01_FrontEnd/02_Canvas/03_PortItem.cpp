@@ -25,12 +25,12 @@ PortItem::PortItem(int portIndex, const QString& name, Direction direction, Proj
 
     auto* label = new QGraphicsSimpleTextItem(name, this);
     QFont font = label->font();
-    font.setPixelSize(11);
+    font.setPixelSize(Board::TextSize);
     label->setFont(font);
     label->setBrush(QColor(38, 70, 30));
     const QRectF textBox = label->boundingRect();
     const double textY = (rect().height() - textBox.height()) / 2;
-    label->setPos(isInput ? rect().width() - 10 - textBox.width() : 10, textY);
+    label->setPos(isInput ? rect().width() - 20 - textBox.width() : 20, textY);
 
     pin->setToolTip(name);
     pin->setPos(isInput ? rect().width() : 0, rect().height() / 2);

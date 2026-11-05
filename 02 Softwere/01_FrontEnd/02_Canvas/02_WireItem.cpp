@@ -15,7 +15,7 @@ WireItem::WireItem(int wireIndex, const QPointF& start, const QPointF& end, Proj
     : wireIndex(wireIndex)
     , project(project)
 {
-    setPen(QPen(wireColour, 2.0, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
+    setPen(QPen(wireColour, 4.0, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
     setFlag(ItemIsSelectable);
     setZValue(-1);
     setEnds(start, end);

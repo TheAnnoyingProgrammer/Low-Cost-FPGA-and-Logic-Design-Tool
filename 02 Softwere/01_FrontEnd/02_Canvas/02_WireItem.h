@@ -19,14 +19,13 @@ public:
     QPointF endPoint() const { return line().p2(); }
     void setStartPoint(const QPointF& point);
     void setEndPoint(const QPointF& point);
+    void setEnds(const QPointF& start, const QPointF& end);
 
     QRectF boundingRect() const override;
     QPainterPath shape() const override;
     void paint(QPainter* painter, const QStyleOptionGraphicsItem* option, QWidget* widget) override;
 
 private:
-    void setEnds(const QPointF& start, const QPointF& end);
-
     int wireIndex;
     Project& project;
 };

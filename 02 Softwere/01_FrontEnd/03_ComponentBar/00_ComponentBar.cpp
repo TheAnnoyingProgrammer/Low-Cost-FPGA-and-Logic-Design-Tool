@@ -13,6 +13,7 @@ QString keyFor(Canvas::Tool tool, const std::string& definitionId)
     {
     case Canvas::Tool::Wire:   return "wire";
     case Canvas::Tool::Move:   return "move";
+    case Canvas::Tool::Copy:   return "copy";
     case Canvas::Tool::Delete: return "delete";
     case Canvas::Tool::Place:  return "place:" + QString::fromStdString(definitionId);
     case Canvas::Tool::Select: break;
@@ -24,6 +25,7 @@ void activate(Canvas* canvas, const QString& key)
 {
     if (key == "wire")        canvas->setTool(Canvas::Tool::Wire);
     else if (key == "move")   canvas->setTool(Canvas::Tool::Move);
+    else if (key == "copy")   canvas->setTool(Canvas::Tool::Copy);
     else if (key == "delete") canvas->setTool(Canvas::Tool::Delete);
     else if (key.startsWith("place:"))
         canvas->setTool(Canvas::Tool::Place, key.mid(6).toStdString());
@@ -44,6 +46,7 @@ void buildComponentBar(QToolBar* bar, const Project& project, Canvas* canvas)
 
     addTool("Wire", "wire");
     addTool("Move", "move");
+    addTool("Copy", "copy");
     addTool("Delete", "delete");
     bar->addSeparator();
 
