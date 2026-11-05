@@ -24,6 +24,9 @@ public:
     bool isBuiltIn() const;
 
 private:
+    static constexpr double gateWidth = 40.0;
+    static constexpr double pinSpacing = 20.0;
+
     static int validInputCount(GateType type, int requestedInputCount);
     void buildGatePins(int inputCount);
     void buildGateSymbol(int inputCount);

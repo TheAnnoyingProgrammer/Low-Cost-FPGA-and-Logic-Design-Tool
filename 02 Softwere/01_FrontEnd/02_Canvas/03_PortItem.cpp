@@ -7,10 +7,14 @@
 #include <QtMath>
 #include <algorithm>
 #include <cmath>
+#include "02_BackEnd/00_ClassStructures/00_Project.h"
 
-PortItem::PortItem(const QString& name, Direction direction)
+PortItem::PortItem(int portIndex, const QString& name, Direction direction, Project& project)
     : QGraphicsRectItem(0, 0, Board::PortZone, Board::PortHeight)
+    , portIndex(portIndex)
     , direction(direction)
+    , project(project)
+    , pin(new PinItem(this))
 {
     setPen(Qt::NoPen);
     setBrush(Qt::NoBrush);
@@ -28,9 +32,14 @@ PortItem::PortItem(const QString& name, Direction direction)
     const double textY = (rect().height() - textBox.height()) / 2;
     label->setPos(isInput ? rect().width() - 10 - textBox.width() : 10, textY);
 
-    auto* pin = new PinItem(this);
     pin->setToolTip(name);
     pin->setPos(isInput ? rect().width() : 0, rect().height() / 2);
+}
+
+void PortItem::syncToProject()
+{
+    const QPointF pinPosition = pin->scenePos();
+    project.ports[portIndex].position = { pinPosition.x(), pinPosition.y() };
 }
 
 double PortItem::edgeX() const
@@ -57,7 +66,7 @@ QVariant PortItem::itemChange(GraphicsItemChange change, const QVariant& value)
         return target;
     }
     if (change == ItemPositionHasChanged)
-        updateWires();
+        syncToProject();
 
     return QGraphicsRectItem::itemChange(change, value);
 }

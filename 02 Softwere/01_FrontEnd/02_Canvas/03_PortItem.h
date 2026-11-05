@@ -2,15 +2,17 @@
 
 #include <QGraphicsRectItem>
 #include <QString>
-#include "02_WireItem.h"
 
-class PortItem : public QGraphicsRectItem, public WireOwner
+class PinItem;
+class Project;
+
+class PortItem : public QGraphicsRectItem
 {
 public:
     enum { Type = UserType + 4 };
     enum class Direction { Input, Output };
 
-    PortItem(const QString& name, Direction direction);
+    PortItem(int portIndex, const QString& name, Direction direction, Project& project);
     int type() const override { return Type; }
 
 protected:
@@ -18,5 +20,10 @@ protected:
 
 private:
     double edgeX() const;
+    void syncToProject();
+
+    int portIndex;
     Direction direction;
+    Project& project;
+    PinItem* pin;
 };

@@ -1,4 +1,20 @@
 #include "05_Support.h"
+#include <cmath>
+
+namespace
+{
+const double positionTolerance = 0.5;
+}
+
+Point operator+(Point a, Point b)
+{
+    return { a.x + b.x, a.y + b.y };
+}
+
+bool samePosition(Point a, Point b)
+{
+    return std::abs(a.x - b.x) <= positionTolerance && std::abs(a.y - b.y) <= positionTolerance;
+}
 
 std::string toString(GateType type)
 {

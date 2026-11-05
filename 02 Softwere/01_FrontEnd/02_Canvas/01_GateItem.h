@@ -2,7 +2,6 @@
 
 #include <QGraphicsEllipseItem>
 #include <QGraphicsRectItem>
-#include "02_WireItem.h"
 
 class Definition;
 class Project;
@@ -16,7 +15,7 @@ public:
     int type() const override { return Type; }
 };
 
-class GateItem : public QGraphicsRectItem, public WireOwner
+class GateItem : public QGraphicsRectItem
 {
 public:
     enum { Type = UserType + 1 };

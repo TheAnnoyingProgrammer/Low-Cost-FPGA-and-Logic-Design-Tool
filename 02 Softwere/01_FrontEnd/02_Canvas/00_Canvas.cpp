@@ -19,19 +19,38 @@ const QColor outsideColour(233, 235, 239);
 const QColor boardColour(250, 250, 251);
 const QColor gridColour(208, 212, 219);
 const QColor stripColour(178, 216, 160);
+const QColor markColour(27, 127, 59);
+const double junctionRadius = 4.0;
+const double danglingSize = 6.0;
 
-void attach(PinItem* pin, WireItem* wire)
+Point toPoint(const QPointF& point)
 {
-    if (pin)
-        if (auto* owner = dynamic_cast<WireOwner*>(pin->parentItem()))
-            owner->attachWire(wire);
+    return { point.x(), point.y() };
 }
 
-void detach(PinItem* pin, WireItem* wire)
+std::vector<QPointF> withCorners(const std::vector<QPointF>& points)
 {
-    if (pin)
-        if (auto* owner = dynamic_cast<WireOwner*>(pin->parentItem()))
-            owner->detachWire(wire);
+    std::vector<QPointF> routed;
+    if (points.empty()) return routed;
+
+    routed.push_back(points.front());
+    for (size_t i = 1; i < points.size(); ++i)
+    {
+        routed.push_back(QPointF(points[i].x(), points[i - 1].y()));
+        routed.push_back(points[i]);
+    }
+    return routed;
+}
+
+QPainterPath routePath(const std::vector<QPointF>& points)
+{
+    QPainterPath path;
+    if (points.empty()) return path;
+
+    path.moveTo(points.front());
+    for (size_t i = 1; i < points.size(); ++i)
+        path.lineTo(points[i]);
+    return path;
 }
 }
 
@@ -81,11 +100,17 @@ void Canvas::addPorts()
     {
         const double y = Board::FirstPortY + Board::PortSpacing * i - Board::PortHeight / 2;
 
-        auto* input = new PortItem(QString("X[%1]").arg(i), PortItem::Direction::Input);
+        const QString inputName = QString("X[%1]").arg(i);
+        project.ports.push_back({ inputName.toStdString(), PinType::Input, {} });
+        auto* input = new PortItem(static_cast<int>(project.ports.size()) - 1, inputName,
+                                   PortItem::Direction::Input, project);
         input->setPos(0, y);
         graphicsScene->addItem(input);
 
-        auto* output = new PortItem(QString("Y[%1]").arg(i), PortItem::Direction::Output);
+        const QString outputName = QString("Y[%1]").arg(i);
+        project.ports.push_back({ outputName.toStdString(), PinType::Output, {} });
+        auto* output = new PortItem(static_cast<int>(project.ports.size()) - 1, outputName,
+                                    PortItem::Direction::Output, project);
         output->setPos(Board::Width - Board::PortZone, y);
         graphicsScene->addItem(output);
     }
@@ -182,7 +207,10 @@ void Canvas::mouseMoveEvent(QMouseEvent* event)
     if (tool == Tool::Wire && drawingWire())
         updatePreview(scenePosition);
     else if (tool == Tool::Move && carried)
-        carried->setPos(scenePosition + carryOffset);   // the item snaps/limits itself
+    {
+        carried->setPos(scenePosition + carryOffset);
+        moveCarriedWireEnds();
+    }
     else if (tool == Tool::Place && ghost)
         moveGhost(scenePosition);
     else
@@ -200,8 +228,8 @@ void Canvas::mouseDoubleClickEvent(QMouseEvent* event)
     // The first click of a double-click already arrived as a normal press.
     if (tool == Tool::Wire && event->button() == Qt::LeftButton && drawingWire())
     {
-        if (PinItem* pin = pinAt(event->pos())) finishWireAtPin(pin);
-        else finishWireLoose(mapToScene(event->pos()));
+        addWirePoint(connectionPointAt(event->pos()));
+        finishWire();
     }
     else if (tool == Tool::Select)
     {
@@ -255,110 +283,129 @@ PinItem* Canvas::pinAt(const QPoint& viewPosition) const
     return nullptr;
 }
 
-WireItem* Canvas::looseEndAt(const QPointF& scenePosition) const
+bool Canvas::pinSitsAt(const QPointF& scenePosition) const
 {
-    for (WireItem* wire : wires)
-        if (!wire->endPin() && QLineF(wire->endPoint(), scenePosition).length() <= 8.0)
-            return wire;
-    return nullptr;
+    for (QGraphicsItem* item : graphicsScene->items(scenePosition))
+        if (auto* pin = qgraphicsitem_cast<PinItem*>(item))
+            if (samePosition(toPoint(pin->scenePos()), toPoint(scenePosition))) return true;
+    return false;
+}
+
+int Canvas::wiresTouching(const QPointF& scenePosition) const
+{
+    int count = 0;
+    for (const Wire& wire : project.wires)
+        if (wire.contains(toPoint(scenePosition))) ++count;
+    return count;
+}
+
+bool Canvas::wireMiddleAt(const QPointF& scenePosition) const
+{
+    const Point point = toPoint(scenePosition);
+    for (const Wire& wire : project.wires)
+        if (wire.contains(point) && !wire.endsAt(point)) return true;
+    return false;
+}
+
+QPointF Canvas::connectionPointAt(const QPoint& viewPosition) const
+{
+    if (PinItem* pin = pinAt(viewPosition)) return pin->scenePos();
+    return constrainWirePoint(mapToScene(viewPosition));
+}
+
+bool Canvas::isConnectionPoint(const QPointF& scenePosition) const
+{
+    return pinSitsAt(scenePosition) || wiresTouching(scenePosition) > 0;
 }
 
 bool Canvas::drawingWire() const
 {
-    return wireStart || wireContinue;
-}
-
-QPointF Canvas::wireDrawStart() const
-{
-    return wireStart ? wireStart->scenePos() : wireContinue->endPoint();
+    return !wirePoints.empty();
 }
 
 void Canvas::wireClick(const QPoint& viewPosition)
 {
-    const QPointF scenePosition = mapToScene(viewPosition);
-    PinItem* pin = pinAt(viewPosition);
-
+    const QPointF point = connectionPointAt(viewPosition);
     if (!drawingWire())
     {
-        // Start from a pin, or continue a wire from its loose end.
-        if (pin) wireStart = pin;
-        else if (WireItem* wire = looseEndAt(scenePosition)) wireContinue = wire;
-        else return;
-
-        previewPath = graphicsScene->addPath(QPainterPath(), QPen(QColor(120, 120, 120), 2, Qt::DashLine));
-        previewPath->setZValue(5);
-        updatePreview(scenePosition);
+        startWire(point);
         return;
     }
 
-    if (pin) finishWireAtPin(pin);
-    else
-    {
-        wireBends.push_back(constrainWirePoint(scenePosition));   // add a bend
-        updatePreview(scenePosition);
-    }
+    addWirePoint(point);
+    if (wirePoints.size() > 1 && isConnectionPoint(point)) finishWire();
+    else updatePreview(mapToScene(viewPosition));
 }
 
-void Canvas::finishWireAtPin(PinItem* pin)
+void Canvas::startWire(const QPointF& point)
 {
-    if (pin == wireStart) return;
-
-    if (wireContinue)
-    {
-        if (pin == wireContinue->startPin()) return;
-        wireContinue->extend(wireBends, pin, {});
-        attach(pin, wireContinue);
-    }
-    else
-    {
-        createWire(wireStart, pin, wireBends, {});
-    }
-    cancelWire();   // stays in the Wire tool, ready for the next one
+    wirePoints = { point };
+    previewPath = graphicsScene->addPath(QPainterPath(), QPen(QColor(120, 120, 120), 2, Qt::DashLine));
+    previewPath->setZValue(5);
+    updatePreview(point);
 }
 
-void Canvas::finishWireLoose(const QPointF& scenePosition)
+void Canvas::addWirePoint(const QPointF& point)
 {
-    const QPointF end = constrainWirePoint(scenePosition);
-    if (!wireBends.empty() && wireBends.back() == end)
-        wireBends.pop_back();   // the double-click's first click added this point as a bend
+    if (wirePoints.back() != point) wirePoints.push_back(point);
+}
 
-    if (wireBends.empty() && end == wireDrawStart())
-    {
-        cancelWire();           // nothing drawn
-        return;
-    }
-
-    if (wireContinue) wireContinue->extend(wireBends, nullptr, end);
-    else createWire(wireStart, nullptr, wireBends, end);
+void Canvas::finishWire()
+{
+    const std::vector<QPointF> points = withCorners(wirePoints);
+    for (size_t i = 1; i < points.size(); ++i)
+        if (points[i - 1] != points[i]) createWire(points[i - 1], points[i]);
     cancelWire();
 }
 
-void Canvas::createWire(PinItem* startPin, PinItem* endPin, const std::vector<QPointF>& bends, const QPointF& looseEnd)
+void Canvas::createWire(const QPointF& start, const QPointF& end)
 {
-    project.addWire({ 0, 0 }, { 0, 0 });   // real ends are filled in by WireItem
-    auto* wire = new WireItem(static_cast<int>(wires.size()), startPin, endPin, bends, looseEnd, project);
+    project.addWire(toPoint(start), toPoint(end));
+    auto* wire = new WireItem(static_cast<int>(wires.size()), start, end, project);
     graphicsScene->addItem(wire);
     wires.push_back(wire);
-    attach(startPin, wire);
-    attach(endPin, wire);
 }
 
 void Canvas::updatePreview(const QPointF& cursor)
 {
     if (!previewPath) return;
-    std::vector<QPointF> points{ wireDrawStart() };
-    points.insert(points.end(), wireBends.begin(), wireBends.end());
+    std::vector<QPointF> points = wirePoints;
     points.push_back(constrainWirePoint(cursor));
-    previewPath->setPath(WireItem::route(points));
+    previewPath->setPath(routePath(withCorners(points)));
 }
 
 void Canvas::cancelWire()
 {
     delete previewPath;
     previewPath = nullptr;
-    wireStart = nullptr;
-    wireContinue = nullptr;
-    wireBends.clear();
+    wirePoints.clear();
+}
+
+void Canvas::drawForeground(QPainter* painter, const QRectF&)
+{
+    drawJunctions(painter);
+    drawDanglingEnds(painter);
+}
+
+void Canvas::drawJunctions(QPainter* painter) const
+{
+    painter->setPen(Qt::NoPen);
+    painter->setBrush(markColour);
+    for (const WireItem* wire : wires)
+        for (const QPointF& end : { wire->startPoint(), wire->endPoint() })
+            if (wiresTouching(end) >= 3 || wireMiddleAt(end))
+                painter->drawEllipse(end, junctionRadius, junctionRadius);
+}
+
+void Canvas::drawDanglingEnds(QPainter* painter) const
+{
+    painter->setPen(QPen(markColour, 1.5));
+    painter->setBrush(Qt::NoBrush);
+    for (const WireItem* wire : wires)
+        for (const QPointF& end : { wire->startPoint(), wire->endPoint() })
+            if (wiresTouching(end) == 1 && !pinSitsAt(end))
+                painter->drawRect(QRectF(end.x() - danglingSize / 2, end.y() - danglingSize / 2,
+                                         danglingSize, danglingSize));
 }
 
 // ---------------------------------------------------------------- move tool
@@ -375,22 +422,50 @@ void Canvas::pickUp(const QPoint& viewPosition)
             carried = top;
             carryOrigin = top->pos();
             carryOffset = top->pos() - mapToScene(viewPosition);
+            collectCarriedWireEnds();
             updateCursor();
             return;
         }
     }
 }
 
+void Canvas::collectCarriedWireEnds()
+{
+    carriedWireEnds.clear();
+    for (QGraphicsItem* child : carried->childItems())
+        if (auto* pin = qgraphicsitem_cast<PinItem*>(child))
+            for (WireItem* wire : wires)
+            {
+                if (wire->startPoint() == pin->scenePos()) carriedWireEnds.push_back({ wire, true, pin });
+                if (wire->endPoint() == pin->scenePos()) carriedWireEnds.push_back({ wire, false, pin });
+            }
+}
+
+void Canvas::moveCarriedWireEnds()
+{
+    for (const CarriedWireEnd& end : carriedWireEnds)
+    {
+        if (end.atStart) end.wire->setStartPoint(end.pin->scenePos());
+        else end.wire->setEndPoint(end.pin->scenePos());
+    }
+}
+
 void Canvas::drop()
 {
     carried = nullptr;
+    carriedWireEnds.clear();
     updateCursor();
 }
 
 void Canvas::cancelCarry()
 {
-    if (carried) carried->setPos(carryOrigin);   // put it back
+    if (carried)
+    {
+        carried->setPos(carryOrigin);
+        moveCarriedWireEnds();
+    }
     carried = nullptr;
+    carriedWireEnds.clear();
 }
 
 // ---------------------------------------------------------------- place tool
@@ -461,9 +536,6 @@ void Canvas::deleteAt(const QPoint& viewPosition)
 
 void Canvas::deleteWire(WireItem* wire)
 {
-    detach(wire->startPin(), wire);
-    detach(wire->endPin(), wire);
-
     const int index = wire->index();
     project.wires.erase(project.wires.begin() + index);
     wires.erase(wires.begin() + index);
@@ -475,10 +547,6 @@ void Canvas::deleteWire(WireItem* wire)
 
 void Canvas::deleteGate(GateItem* gate)
 {
-    const std::vector<WireItem*> attached = gate->attachedWires();   // copy: deleteWire edits the list
-    for (WireItem* wire : attached)
-        deleteWire(wire);
-
     const int index = gate->index();
     project.instances.erase(project.instances.begin() + index);
     gates.erase(gates.begin() + index);

@@ -8,6 +8,9 @@ struct Point
     double y = 0.0;
 };
 
+Point operator+(Point a, Point b);
+bool samePosition(Point a, Point b);
+
 enum class PinType
 {
     Input,
@@ -19,6 +22,13 @@ struct Pin
     std::string name;
     PinType type = PinType::Input;
     Point offset;
+};
+
+struct Port
+{
+    std::string name;
+    PinType direction = PinType::Input;
+    Point position;
 };
 
 struct Symbol

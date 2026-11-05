@@ -8,7 +8,6 @@
 namespace
 {
 const double pinRadius = 4.5;
-const double pinSpacing = 20.0;
 const QColor fillColour(238, 243, 255);
 const QColor edgeColour(70, 85, 110);
 const QColor selectedColour(47, 125, 246);
@@ -35,15 +34,11 @@ GateItem::GateItem(int instanceIndex, const Definition& definition, Project& pro
     const QRectF textBox = label->boundingRect();
     label->setPos((rect().width() - textBox.width()) / 2, (rect().height() - textBox.height()) / 2);
 
-    int inputIndex = 0;
     for (const Pin& pin : definition.pins)
     {
         auto* dot = new PinItem(this);
         dot->setToolTip(QString::fromStdString(pin.name));
-        if (pin.type == PinType::Input)
-            dot->setPos(0, pinSpacing / 2 + pinSpacing * inputIndex++);
-        else
-            dot->setPos(rect().width(), rect().height() / 2);
+        dot->setPos(pin.offset.x, pin.offset.y);
     }
 }
 
@@ -61,9 +56,6 @@ QVariant GateItem::itemChange(GraphicsItemChange change, const QVariant& value)
         return Canvas::constrainGatePosition(value.toPointF(), rect().size());
 
     if (change == ItemPositionHasChanged)
-    {
         project.instances[instanceIndex].position = { pos().x(), pos().y() };
-        updateWires();
-    }
     return QGraphicsRectItem::itemChange(change, value);
 }

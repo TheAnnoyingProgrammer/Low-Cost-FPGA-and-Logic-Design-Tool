@@ -19,6 +19,7 @@ public:
     std::map<std::string, Library> libraries;
     std::vector<Instance> instances;
     std::vector<Wire> wires;
+    std::vector<Port> ports;
 
     void addLibrary(const Library& library);
     const Definition* findDefinition(const std::string& definitionId) const;

@@ -49,24 +49,41 @@ protected:
     void keyPressEvent(QKeyEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
     void drawBackground(QPainter* painter, const QRectF& rect) override;
+    void drawForeground(QPainter* painter, const QRectF& rect) override;
 
 private:
     void addPorts();
     void updateCursor();
     void cancelAction();
 
+    struct CarriedWireEnd
+    {
+        WireItem* wire;
+        bool atStart;
+        PinItem* pin;
+    };
+
     PinItem* pinAt(const QPoint& viewPosition) const;
-    WireItem* looseEndAt(const QPointF& scenePosition) const;
+    bool pinSitsAt(const QPointF& scenePosition) const;
+    int wiresTouching(const QPointF& scenePosition) const;
+    bool wireMiddleAt(const QPointF& scenePosition) const;
+    QPointF connectionPointAt(const QPoint& viewPosition) const;
+    bool isConnectionPoint(const QPointF& scenePosition) const;
     bool drawingWire() const;
-    QPointF wireDrawStart() const;
     void wireClick(const QPoint& viewPosition);
-    void finishWireAtPin(PinItem* pin);
-    void finishWireLoose(const QPointF& scenePosition);
-    void createWire(PinItem* startPin, PinItem* endPin, const std::vector<QPointF>& bends, const QPointF& looseEnd);
+    void startWire(const QPointF& point);
+    void addWirePoint(const QPointF& point);
+    void finishWire();
+    void createWire(const QPointF& start, const QPointF& end);
     void updatePreview(const QPointF& cursor);
     void cancelWire();
 
+    void drawJunctions(QPainter* painter) const;
+    void drawDanglingEnds(QPainter* painter) const;
+
     void pickUp(const QPoint& viewPosition);
+    void collectCarriedWireEnds();
+    void moveCarriedWireEnds();
     void drop();
     void cancelCarry();
 
@@ -87,12 +104,11 @@ private:
     std::vector<GateItem*> gates;
     std::vector<WireItem*> wires;
 
-    PinItem* wireStart = nullptr;
-    WireItem* wireContinue = nullptr;
-    std::vector<QPointF> wireBends;
+    std::vector<QPointF> wirePoints;
     QGraphicsPathItem* previewPath = nullptr;
 
     QGraphicsItem* carried = nullptr;
+    std::vector<CarriedWireEnd> carriedWireEnds;
     QPointF carryOffset;
     QPointF carryOrigin;
 

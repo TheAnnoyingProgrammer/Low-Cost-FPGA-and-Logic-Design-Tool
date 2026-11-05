@@ -32,11 +32,11 @@ int Definition::validInputCount(GateType type, int requestedInputCount)
 void Definition::buildGatePins(int inputCount)
 {
     for (int i = 0; i < inputCount; ++i)
-        pins.push_back({ std::string(1, char('A' + i)), PinType::Input, {} });
-    pins.push_back({ "Y", PinType::Output, {} });
+        pins.push_back({ std::string(1, char('A' + i)), PinType::Input, { 0.0, pinSpacing / 2 + pinSpacing * i } });
+    pins.push_back({ "Y", PinType::Output, { gateWidth, pinSpacing * inputCount / 2 } });
 }
 
 void Definition::buildGateSymbol(int inputCount)
 {
-    symbol = { 40.0, 20.0 * inputCount, name };
+    symbol = { gateWidth, pinSpacing * inputCount, name };
 }

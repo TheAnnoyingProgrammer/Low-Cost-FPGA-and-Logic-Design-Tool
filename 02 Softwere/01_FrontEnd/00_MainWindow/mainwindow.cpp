@@ -9,7 +9,7 @@ MainWindow::MainWindow(QWidget *parent)
     , canvas(new Canvas(project, this))
 {
     setWindowTitle("BuddyBoard IDE");
-    buildMenuBar(menuBar());
+    buildMenuBar(menuBar(), project);
 
     setCentralWidget(canvas);
 

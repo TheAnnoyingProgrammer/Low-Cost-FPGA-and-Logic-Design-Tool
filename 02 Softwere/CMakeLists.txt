@@ -41,8 +41,11 @@ set(PROJECT_SOURCES
     02_BackEnd/00_ClassStructures/03_Instance.h
     02_BackEnd/00_ClassStructures/03_Instance.cpp
     02_BackEnd/00_ClassStructures/04_Wire.h
+    02_BackEnd/00_ClassStructures/04_Wire.cpp
     02_BackEnd/00_ClassStructures/05_Support.h
     02_BackEnd/00_ClassStructures/05_Support.cpp
+    02_BackEnd/00_ClassStructures/06_Node.h
+    02_BackEnd/00_ClassStructures/06_Node.cpp
     02_BackEnd/04_JSONStructure/json.hpp
     02_BackEnd/04_JSONStructure/00_JsonConvert.h
     02_BackEnd/04_JSONStructure/00_JsonConvert.cpp
