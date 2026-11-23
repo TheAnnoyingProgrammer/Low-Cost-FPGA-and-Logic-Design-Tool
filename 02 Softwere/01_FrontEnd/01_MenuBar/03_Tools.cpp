@@ -5,9 +5,13 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QProcess>
 #include <QStringList>
+#include <algorithm>
 #include <cctype>
+#include <functional>
 #include <map>
+#include <memory>
 #include <sstream>
 #include "02_BackEnd/00_ClassStructures/00_Project.h"
 #include "02_BackEnd/00_ClassStructures/06_Node.h"
@@ -15,6 +19,16 @@
 namespace
 {
 const QString verilogOutputDirectory = "C:/Users/mahaq/Desktop/VerilogOut";
+
+const QString toolchainEnvironment = "/opt/openxc7/export.sh";
+const QString chipDatabase = "~/fpga/chipdb/xc7a100tcsg324.bin";
+const QString constraintFile = "~/fpga/test/nexys_a7_100t.xdc";
+const QString deviceDatabase = "~/nextpnr-xilinx/xilinx/external/prjxray-db/artix7";
+const QString fpgaPart = "xc7a100tcsg324-1";
+const QString boardName = "nexys_a7_100";
+const QString boardUsbId = "0403:6010";
+const int boardWaitAttempts = 20;
+const int failureSummaryLines = 15;
 
 struct VerilogResult
 {
@@ -187,23 +201,220 @@ bool writeFile(const QString& path, const std::string& code)
     return file.write(QByteArray::fromStdString(code)) == static_cast<qint64>(code.size());
 }
 
-void exportVerilog(const Project& project, QWidget* parent)
+bool exportVerilog(const Project& project, QWidget* parent)
 {
     const VerilogResult result = generateVerilog(project);
     showWarnings(result.warnings, parent);
 
     QDir().mkpath(verilogOutputDirectory);
     const QString path = verilogOutputDirectory + "/" + QString::fromStdString(project.name) + ".v";
-    if (!writeFile(path, result.code))
-        QMessageBox::critical(parent, "Save failed", "Could not write " + path);
+    if (writeFile(path, result.code)) return true;
+
+    QMessageBox::critical(parent, "Save failed", "Could not write " + path);
+    return false;
+}
+
+QString toWslPath(const QString& windowsPath)
+{
+    const QString drive = windowsPath.left(1).toLower();
+    return "/mnt/" + drive + windowsPath.mid(2);
+}
+
+QString inOutputDirectory(const QString& command)
+{
+    return "cd '" + toWslPath(verilogOutputDirectory) + "' && " + command;
+}
+
+QString withToolchain(const QString& command)
+{
+    return "source " + toolchainEnvironment + " && " + inOutputDirectory(command);
+}
+
+QString synthesizeScript(const Project& project)
+{
+    const QString topModule = QString::fromStdString(moduleName(project.name));
+    const QString verilogFile = QString::fromStdString(project.name) + ".v";
+    return withToolchain("yosys -Q -p 'synth_xilinx -flatten -abc9 -arch xc7 -top " + topModule
+                         + "; write_json top.json' '" + verilogFile + "'");
+}
+
+QString implementScript(const Project&)
+{
+    return withToolchain("nextpnr-xilinx --chipdb " + chipDatabase + " --xdc " + constraintFile
+                         + " --json top.json --fasm top.fasm");
+}
+
+QString bitstreamScript(const Project&)
+{
+    return withToolchain("fasm2frames --part " + fpgaPart + " --db-root " + deviceDatabase + " top.fasm > top.frames"
+                         + " && xc7frames2bit --part_file " + deviceDatabase + "/" + fpgaPart + "/part.yaml"
+                         + " --part_name " + fpgaPart + " --frm_file top.frames --output_file top.bit");
+}
+
+QString waitForBoardScript()
+{
+    return "for attempt in $(seq " + QString::number(boardWaitAttempts) + "); do lsusb -d " + boardUsbId
+           + " > /dev/null && break; sleep 0.5; done";
+}
+
+QString programScript(const Project&)
+{
+    return waitForBoardScript() + "; " + inOutputDirectory("openFPGALoader -b " + boardName + " top.bit");
+}
+
+struct ToolStage
+{
+    QString name;
+    std::function<QString(const Project&)> script;
+    bool runAsRoot;
+    bool attachesBoard;
+};
+
+const std::vector<ToolStage>& toolStages()
+{
+    static const std::vector<ToolStage> stages{
+        { "Synthesize", synthesizeScript, false, false },
+        { "Implement", implementScript, false, false },
+        { "Generate Bitstream", bitstreamScript, false, false },
+        { "Program", programScript, true, true },
+        };
+    return stages;
+}
+
+struct PipelineState
+{
+    const Project& project;
+    QMenuBar* menuBar;
+    std::vector<QAction*> actions;
+    int completedStages = 0;
+    bool running = false;
+};
+
+void updatePipelineActions(PipelineState& state)
+{
+    for (int i = 0; i < static_cast<int>(state.actions.size()); ++i)
+        state.actions[i]->setEnabled(!state.running && i <= state.completedStages);
+}
+
+void startStage(PipelineState& state, int stageIndex)
+{
+    state.completedStages = stageIndex;
+    state.running = true;
+    updatePipelineActions(state);
+}
+
+void finishStage(PipelineState& state, int stageIndex, bool succeeded)
+{
+    state.running = false;
+    if (succeeded) state.completedStages = stageIndex + 1;
+    updatePipelineActions(state);
+}
+
+QString lastLines(const QString& output, int count)
+{
+    const QStringList lines = output.trimmed().split('\n');
+    return lines.mid(std::max(0, static_cast<int>(lines.size()) - count)).join('\n');
+}
+
+void showStageFailure(QWidget* parent, const QString& stageName, const QString& output)
+{
+    QMessageBox box(QMessageBox::Critical, stageName + " failed", lastLines(output, failureSummaryLines),
+                    QMessageBox::Ok, parent);
+    box.setDetailedText(output);
+    box.exec();
+}
+
+QStringList wslArguments(const ToolStage& stage, const Project& project)
+{
+    QStringList arguments;
+    if (stage.runAsRoot) arguments << "-u" << "root";
+    arguments << "-e" << "bash" << "-lc" << stage.script(project);
+    return arguments;
+}
+
+void runGenerateVerilog(const std::shared_ptr<PipelineState>& state)
+{
+    startStage(*state, 0);
+    finishStage(*state, 0, exportVerilog(state->project, state->menuBar->window()));
+}
+
+QStringList attachBoardArguments()
+{
+    return { "attach", "--wsl", "--hardware-id", boardUsbId };
+}
+
+using ProcessFinished = std::function<void(bool succeeded, const QString& output)>;
+
+void runProcess(QObject* owner, const QString& program, const QStringList& arguments, ProcessFinished onFinished)
+{
+    auto* process = new QProcess(owner);
+    process->setProcessChannelMode(QProcess::MergedChannels);
+
+    QObject::connect(process, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), owner,
+                     [process, onFinished](int exitCode, QProcess::ExitStatus exitStatus) {
+                         onFinished(exitStatus == QProcess::NormalExit && exitCode == 0, QString::fromLocal8Bit(process->readAll()));
+                         process->deleteLater();
+                     });
+
+    QObject::connect(process, &QProcess::errorOccurred, owner,
+                     [process, program, onFinished](QProcess::ProcessError error) {
+                         if (error != QProcess::FailedToStart) return;
+                         onFinished(false, program + ": " + process->errorString());
+                         process->deleteLater();
+                     });
+
+    process->start(program, arguments);
+}
+
+void completeToolStage(const std::shared_ptr<PipelineState>& state, int stageIndex, bool succeeded, const QString& output)
+{
+    finishStage(*state, stageIndex, succeeded);
+    if (!succeeded) showStageFailure(state->menuBar->window(), toolStages()[stageIndex - 1].name, output);
+}
+
+void runWslStage(const std::shared_ptr<PipelineState>& state, int stageIndex, const QString& earlierOutput)
+{
+    const ToolStage& stage = toolStages()[stageIndex - 1];
+    runProcess(state->menuBar, "wsl", wslArguments(stage, state->project),
+               [state, stageIndex, earlierOutput](bool succeeded, const QString& output) {
+                   completeToolStage(state, stageIndex, succeeded, earlierOutput + output);
+               });
+}
+
+void attachBoardThenRun(const std::shared_ptr<PipelineState>& state, int stageIndex)
+{
+    runProcess(state->menuBar, "usbipd", attachBoardArguments(),
+               [state, stageIndex](bool, const QString& attachOutput) {
+                   runWslStage(state, stageIndex, attachOutput);
+               });
+}
+
+void runToolStage(const std::shared_ptr<PipelineState>& state, int stageIndex)
+{
+    startStage(*state, stageIndex);
+    if (toolStages()[stageIndex - 1].attachesBoard) attachBoardThenRun(state, stageIndex);
+    else runWslStage(state, stageIndex, QString());
+}
+
+QAction* addPipelineAction(QMenu* menu, const QString& text, std::function<void()> handler)
+{
+    QAction* action = menu->addAction(text);
+    QObject::connect(action, &QAction::triggered, menu, std::move(handler));
+    return action;
 }
 }
 
 void buildToolsMenu(QMenuBar* menuBar, const Project& project)
 {
+    auto state = std::make_shared<PipelineState>(PipelineState{ project, menuBar, {} });
     QMenu* menu = menuBar->addMenu("Tools");
-    QAction* generateVerilogAction = menu->addAction("Generate Verilog");
-    QObject::connect(generateVerilogAction, &QAction::triggered, menuBar, [&project, menuBar]() {
-        exportVerilog(project, menuBar->window());
-    });
+
+    state->actions.push_back(addPipelineAction(menu, "Generate Verilog", [state]() { runGenerateVerilog(state); }));
+    for (int i = 0; i < static_cast<int>(toolStages().size()); ++i)
+    {
+        const int stageIndex = i + 1;
+        state->actions.push_back(addPipelineAction(menu, toolStages()[i].name,
+                                                   [state, stageIndex]() { runToolStage(state, stageIndex); }));
+    }
+    updatePipelineActions(*state);
 }

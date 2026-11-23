@@ -29,5 +29,7 @@ public:
 
 private:
     void resolve(std::vector<Instance>& targets) const;
-    std::string nextInstanceName(const std::string& definitionName) const;
+    std::string nextInstanceName(const std::string& definitionName);
+
+    std::map<std::string, int> instanceCounters;
 };

@@ -46,12 +46,10 @@ void Project::addWire(Point start, Point end)
     wires.push_back({ start, end });
 }
 
-std::string Project::nextInstanceName(const std::string& definitionName) const
+std::string Project::nextInstanceName(const std::string& definitionName)
 {
-    int count = 0;
-    for (const Instance& instance : instances)
-        if (instance.definition && instance.definition->name == definitionName) ++count;
-    return definitionName + "_" + std::to_string(count + 1);
+    const int number = ++instanceCounters[definitionName];
+    return definitionName + "_" + std::to_string(number);
 }
 
 void Project::resolveDefinitions()
