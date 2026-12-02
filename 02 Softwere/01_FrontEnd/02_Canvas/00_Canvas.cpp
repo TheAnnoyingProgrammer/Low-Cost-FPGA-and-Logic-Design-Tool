@@ -2,6 +2,9 @@
 #include "01_GateItem.h"
 #include "02_WireItem.h"
 #include "03_PortItem.h"
+#include "04_StateItem.h"
+#include "05_TransitionItem.h"
+#include "06_StateDialogs.h"
 #include <QAction>
 #include <QInputDialog>
 #include <QLineEdit>
@@ -472,7 +475,7 @@ Canvas::Canvas(Project& project, QWidget* parent)
     setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     viewport()->setMouseTracking(true);
-    rebuildPorts();
+    rebuild();
     addZoomShortcuts();
     updateCursor();
 }
@@ -521,6 +524,11 @@ void Canvas::rebuildPorts()
     for (PortItem* port : portItems) delete port;
     portItems.clear();
     project.layoutPorts();
+    if (isStateMachine())
+    {
+        updateSceneRect();
+        return;
+    }
 
     for (int i = 0; i < static_cast<int>(project.ports.size()); ++i)
     {
@@ -533,6 +541,72 @@ void Canvas::rebuildPorts()
         portItems.push_back(item);
     }
     updateSceneRect();
+}
+
+void Canvas::onModulesChanged(EditCallback callback)
+{
+    modulesChanged = std::move(callback);
+}
+
+void Canvas::notifyModulesChanged()
+{
+    if (modulesChanged) modulesChanged();
+}
+
+void Canvas::addModuleActions(QMenu& menu, int instanceIndex)
+{
+    const Definition* definition = project.instances[instanceIndex].definition;
+    if (!definition || !definition->isModule()) return;
+
+    menu.addSeparator();
+    connect(menu.addAction("Open Module"), &QAction::triggered, this, [this, instanceIndex]() {
+        if (moduleOpenRequested) moduleOpenRequested(instanceIndex);
+    });
+    connect(menu.addAction("Rename Module..."), &QAction::triggered, this, [this, instanceIndex]() { renameModuleOf(instanceIndex); });
+    connect(menu.addAction("Create Variant..."), &QAction::triggered, this, [this, instanceIndex]() { createVariantOf(instanceIndex); });
+}
+
+void Canvas::renameModuleOf(int instanceIndex)
+{
+    const QString current = QString::fromStdString(project.instances[instanceIndex].definition->name);
+    bool accepted = false;
+    const QString entered = QInputDialog::getText(this, "Rename Module", "Module name:", QLineEdit::Normal, current, &accepted).trimmed();
+    if (!accepted || entered.isEmpty() || entered == current) return;
+
+    if (project.isModuleNameTaken(entered.toStdString()))
+    {
+        QMessageBox::warning(this, "Name taken", "A module named " + entered + " already exists.");
+        return;
+    }
+    changeModules([this, current, entered]() { return project.renameModule(current.toStdString(), entered.toStdString()); });
+}
+
+void Canvas::createVariantOf(int instanceIndex)
+{
+    const std::string original = project.instances[instanceIndex].definition->name;
+    bool accepted = false;
+    const QString entered = QInputDialog::getText(this, "Create Variant", "New module name:", QLineEdit::Normal,
+                                                  QString::fromStdString(project.uniqueModuleName(original)), &accepted).trimmed();
+    if (!accepted || entered.isEmpty()) return;
+
+    if (project.isModuleNameTaken(entered.toStdString()))
+    {
+        QMessageBox::warning(this, "Name taken", "A module named " + entered + " already exists.");
+        return;
+    }
+    changeModules([this, instanceIndex, entered]() { return project.createVariant(instanceIndex, entered.toStdString()); });
+}
+
+void Canvas::changeModules(const std::function<bool()>& change)
+{
+    notifyBeforeChange();
+    if (!change())
+    {
+        notifyChangeCancelled();
+        return;
+    }
+    rebuild();
+    notifyModulesChanged();
 }
 
 void Canvas::onModuleOpenRequested(ModuleCallback callback)
@@ -606,6 +680,8 @@ Canvas::ContentBounds Canvas::contentBounds() const
     for (const Wire& wire : project.wires)
         for (Point point : { wire.start, wire.end })
             if (!isPortPosition(point)) include(QRectF(point.x, point.y, 0.0, 0.0));
+    for (const StateItem* state : stateItems)
+        include(state->mapRectToScene(state->rect()).adjusted(-Board::Grid, -Board::Grid, Board::Grid, Board::Grid));
     return bounds;
 }
 
@@ -635,7 +711,7 @@ void Canvas::resizeBoardTo(const QPointF& scenePosition)
 void Canvas::moveRightEdgeTo(double sceneX)
 {
     const ContentBounds content = contentBounds();
-    const double width = std::max({ sceneX, project.minimumBoardWidth(), snapUp(content.right + Board::PortZone) });
+    const double width = std::max({ sceneX, project.minimumBoardWidth(), snapUp(content.right + sideZone()) });
     if (width == project.boardWidth) return;
 
     const double shift = width - project.boardWidth;
@@ -661,7 +737,7 @@ void Canvas::moveLeftEdgeTo(double sceneX)
 {
     const ContentBounds content = contentBounds();
     const double widest = boardWidth() - project.minimumBoardWidth();
-    const double edge = std::min({ sceneX, widest, snapDown(content.left - Board::PortZone) });
+    const double edge = std::min({ sceneX, widest, snapDown(content.left - sideZone()) });
     if (edge == 0.0) return;
 
     const double shift = -edge;
@@ -678,7 +754,8 @@ void Canvas::moveTopEdgeTo(double sceneY)
 {
     const ContentBounds content = contentBounds();
     const double tallest = boardHeight() - project.minimumBoardHeight();
-    const double lowestTop = std::min(snapDown(content.top), firstPortY() - BoardLayout::PortClearance);
+    const double portLimit = isStateMachine() ? content.top : firstPortY() - BoardLayout::PortClearance;
+    const double lowestTop = std::min(snapDown(content.top), portLimit);
     const double edge = std::min({ sceneY, tallest, lowestTop });
     if (edge == 0.0) return;
 
@@ -744,7 +821,7 @@ void Canvas::finishBoardResize()
 
 PortItem* Canvas::movablePortAt(const QPoint& viewPosition) const
 {
-    if (project.kind != DocumentKind::Module) return nullptr;
+    if (!project.isModuleLike()) return nullptr;
     for (QGraphicsItem* item : items(viewPosition))
         if (auto* port = qgraphicsitem_cast<PortItem*>(item)) return port;
     return nullptr;
@@ -782,7 +859,7 @@ void Canvas::finishPortDrag()
 
 std::optional<PinType> Canvas::portStripAt(const QPoint& viewPosition) const
 {
-    if (project.kind != DocumentKind::Module) return std::nullopt;
+    if (!project.isModuleLike() || isStateMachine()) return std::nullopt;
     const QPointF scenePosition = mapToScene(viewPosition);
     if (scenePosition.y() < 0.0 || scenePosition.y() > boardHeight()) return std::nullopt;
     if (scenePosition.x() >= 0.0 && scenePosition.x() <= Board::PortZone) return PinType::Input;
@@ -809,8 +886,17 @@ void Canvas::showPortMenu(PinType side, const QPoint& viewPosition)
 
 void Canvas::renamePort(PortItem* port)
 {
-    const int portIndex = port->index();
+    renamePortAt(port->index());
+}
+
+void Canvas::renamePortAt(int portIndex)
+{
     const QString current = QString::fromStdString(project.ports[portIndex].name);
+    if (project.isStateMachine() && isControlPortName(current.toStdString()))
+    {
+        QMessageBox::information(this, "Rename pin", "The clk and reset pins of a state machine can't be renamed.");
+        return;
+    }
     bool accepted = false;
     const QString entered = QInputDialog::getText(this, "Rename pin", "Pin name:", QLineEdit::Normal, current, &accepted).trimmed();
     if (!accepted || entered.isEmpty() || entered == current) return;
@@ -832,6 +918,7 @@ void Canvas::changePorts(const std::function<bool()>& change)
         return;
     }
     rebuildPorts();
+    rebuildMachineItems();
     graphicsScene->update();
 }
 
@@ -855,6 +942,7 @@ void Canvas::setTool(Tool newTool, const std::string& definitionId)
 
 void Canvas::cancelAction()
 {
+    cancelConnect();
     cancelWire();
     cancelCarry();
     cancelWireDrag();
@@ -873,6 +961,7 @@ void Canvas::updateCursor()
     case Tool::Copy:   shape = carrying() ? Qt::BlankCursor : Qt::DragCopyCursor; break;
     case Tool::Delete: shape = Qt::ForbiddenCursor; break;
     case Tool::Place:  shape = Qt::BlankCursor; break;
+    case Tool::State:  shape = Qt::CrossCursor; break;
     }
     viewport()->setCursor(shape);
 }
@@ -908,6 +997,12 @@ void Canvas::mousePressEvent(QMouseEvent* event)
             startPortDrag(port);
             return;
         }
+    }
+
+    if (isStateMachine())
+    {
+        machineMousePress(event);
+        return;
     }
 
     if ((tool == Tool::Select || tool == Tool::Move) && pinAt(event->pos()))
@@ -977,6 +1072,8 @@ void Canvas::mouseMoveEvent(QMouseEvent* event)
         resizeBoardTo(scenePosition);
     else if (draggedPort)
         movePortTo(scenePosition.y());
+    else if (isStateMachine() && (draggedState >= 0 || connectFrom >= 0))
+        machineMouseMove(scenePosition);
     else if (panning)
         panTo(event->pos());
     else if (selectionBox)
@@ -1018,13 +1115,25 @@ void Canvas::mouseReleaseEvent(QMouseEvent* event)
         finishBoardResize();
     else if (draggedPort && event->button() == Qt::LeftButton)
         finishPortDrag();
+    else if (draggedState >= 0 && event->button() == Qt::LeftButton)
+        finishStateDrag();
     else if (panning && event->button() == Qt::RightButton)
     {
         const bool moved = panMoved();
         stopPan();
         if (moved) return;
+        if (isStateMachine())
+        {
+            if (!showMachineMenu(event->pos())) showMachinePinMenu(event->pos());
+            return;
+        }
         if (const std::optional<PinType> side = portStripAt(event->pos())) showPortMenu(*side, event->pos());
         else if (tool == Tool::Select) showEditMenu(event->pos());
+        else if (topItemNear(event->pos()))
+        {
+            setTool(Tool::Select);
+            showEditMenu(event->pos());
+        }
         else setTool(Tool::Select);
     }
     else if (selectionBox && event->button() == Qt::LeftButton)
@@ -1044,6 +1153,7 @@ void Canvas::mouseReleaseEvent(QMouseEvent* event)
 
 void Canvas::mouseDoubleClickEvent(QMouseEvent* event)
 {
+    if (isStateMachine() && event->button() == Qt::LeftButton && connectFrom < 0 && editMachineItemAt(event->pos())) return;
     if (event->button() == Qt::LeftButton && !drawingWire() && openModuleAt(event->pos())) return;
     if (event->button() == Qt::LeftButton && !drawingWire() && !pinAt(event->pos()))
         if (PortItem* port = movablePortAt(event->pos()))
@@ -1140,6 +1250,8 @@ void Canvas::selectAll()
     cancelCurrentAction();
     for (GateItem* gate : gates) gate->setSelected(true);
     for (WireItem* wire : wires) wire->setSelected(true);
+    for (StateItem* state : stateItems) state->setSelected(true);
+    for (TransitionItem* transition : transitionItems) transition->setSelected(true);
 }
 
 void Canvas::addZoomShortcuts()
@@ -1205,9 +1317,12 @@ void Canvas::drawBackground(QPainter* painter, const QRectF& rect)
             dots.append(QPointF(x, y));
     painter->drawPoints(dots.data(), static_cast<int>(dots.size()));
 
-    const QColor stripColour = project.kind == DocumentKind::Module ? moduleStripColour : projectStripColour;
-    painter->fillRect(QRectF(0, 0, Board::PortZone, boardHeight()), stripColour);
-    painter->fillRect(QRectF(boardWidth() - Board::PortZone, 0, Board::PortZone, boardHeight()), stripColour);
+    const QColor stripColour = project.isModuleLike() ? moduleStripColour : projectStripColour;
+    if (!isStateMachine())
+    {
+        painter->fillRect(QRectF(0, 0, Board::PortZone, boardHeight()), stripColour);
+        painter->fillRect(QRectF(boardWidth() - Board::PortZone, 0, Board::PortZone, boardHeight()), stripColour);
+    }
     painter->restore();
 }
 
@@ -2004,6 +2119,7 @@ void Canvas::rebuild()
         graphicsScene->addItem(item);
         wires.push_back(item);
     }
+    rebuildMachineItems();
     graphicsScene->update();
 }
 
@@ -2117,7 +2233,8 @@ void Canvas::finishBox(const QPointF& scenePosition)
     const Qt::ItemSelectionMode mode = scenePosition.x() >= boxStart.x() ? Qt::ContainsItemShape : Qt::IntersectsItemShape;
     removeBox();
     for (QGraphicsItem* item : graphicsScene->items(area, mode))
-        if (qgraphicsitem_cast<GateItem*>(item) || qgraphicsitem_cast<WireItem*>(item))
+        if (qgraphicsitem_cast<GateItem*>(item) || qgraphicsitem_cast<WireItem*>(item)
+            || qgraphicsitem_cast<StateItem*>(item) || qgraphicsitem_cast<TransitionItem*>(item))
             item->setSelected(true);
 }
 
@@ -2138,6 +2255,7 @@ void Canvas::showEditMenu(const QPoint& viewPosition)
     selectAt(viewPosition, false);
     QMenu menu(this);
     menu.addActions(editActions);
+    if (auto* gate = qgraphicsitem_cast<GateItem*>(topItemNear(viewPosition))) addModuleActions(menu, gate->index());
     contextScenePosition = mapToScene(viewPosition);
     contextMenuActive = true;
     menu.exec(viewport()->mapToGlobal(viewPosition));
@@ -2153,4 +2271,476 @@ void Canvas::copyAt(const QPoint& viewPosition)
     startCarry({ gates[copyIndex] }, {}, mapToScene(viewPosition));
     carryIsCopy = true;
     carryPressPoint = viewPosition;
+}
+bool Canvas::isStateMachine() const
+{
+    return project.isStateMachine();
+}
+
+QStringList Canvas::dataInputNames() const
+{
+    QStringList names;
+    for (const Port& port : project.ports)
+        if (port.direction == PinType::Input && !isControlPortName(port.name)) names << QString::fromStdString(port.name);
+    return names;
+}
+
+QStringList Canvas::outputNames() const
+{
+    QStringList names;
+    for (const Port& port : project.ports)
+        if (port.direction == PinType::Output) names << QString::fromStdString(port.name);
+    return names;
+}
+
+QString Canvas::transitionLabel(const FsmTransition& transition) const
+{
+    const QStringList inputs = dataInputNames();
+    const QStringList outputs = outputNames();
+
+    QStringList terms;
+    for (int i = 0; i < inputs.size() && i < static_cast<int>(transition.condition.size()); ++i)
+        if (transition.condition[i] != StateMachine::Unset)
+            terms << (transition.condition[i] == StateMachine::Low ? "!" : "") + inputs[i];
+
+    QStringList assignments;
+    for (int i = 0; i < outputs.size() && i < static_cast<int>(transition.outputs.size()); ++i)
+        if (transition.outputs[i] != StateMachine::Unset)
+            assignments << outputs[i] + "=" + QChar(transition.outputs[i]);
+
+    const QString condition = terms.isEmpty() ? "always" : terms.join(" & ");
+    return assignments.isEmpty() ? condition : condition + " / " + assignments.join(", ");
+}
+
+void Canvas::rebuildMachineItems()
+{
+    for (StateItem* item : stateItems) delete item;
+    for (TransitionItem* item : transitionItems) delete item;
+    stateItems.clear();
+    transitionItems.clear();
+    if (!isStateMachine()) return;
+
+    for (int i = 0; i < static_cast<int>(project.machine.transitions.size()); ++i)
+    {
+        auto* item = new TransitionItem(i, project.machine, transitionLabel(project.machine.transitions[i]));
+        graphicsScene->addItem(item);
+        transitionItems.push_back(item);
+    }
+    for (int i = 0; i < static_cast<int>(project.machine.states.size()); ++i)
+    {
+        auto* item = new StateItem(i, project.machine);
+        graphicsScene->addItem(item);
+        stateItems.push_back(item);
+    }
+}
+
+StateItem* Canvas::stateItemAt(const QPoint& viewPosition) const
+{
+    for (QGraphicsItem* item : items(viewPosition))
+        if (auto* state = qgraphicsitem_cast<StateItem*>(item))
+            if (state->shape().contains(state->mapFromScene(mapToScene(viewPosition)))) return state;
+    return nullptr;
+}
+
+TransitionItem* Canvas::transitionItemAt(const QPoint& viewPosition) const
+{
+    for (QGraphicsItem* item : itemsNear(viewPosition))
+        if (auto* transition = qgraphicsitem_cast<TransitionItem*>(item)) return transition;
+    return nullptr;
+}
+
+QPointF Canvas::constrainStatePosition(const QPointF& scenePosition) const
+{
+    const QPointF snapped = snapToGrid(scenePosition);
+    const double radius = StateMachine::StateRadius;
+    const double minX = Board::Grid + radius;
+    const double maxX = std::max(minX, boardWidth() - Board::Grid - radius);
+    const double minY = Board::Grid + radius;
+    const double maxY = std::max(minY, boardHeight() - Board::Grid - radius);
+    return { std::clamp(snapped.x(), minX, maxX), std::clamp(snapped.y(), minY, maxY) };
+}
+
+void Canvas::machineMousePress(QMouseEvent* event)
+{
+    const QPointF scenePosition = mapToScene(event->pos());
+    StateItem* state = stateItemAt(event->pos());
+
+    switch (tool)
+    {
+    case Tool::State:
+        if (!state) addStateAt(scenePosition);
+        return;
+    case Tool::Wire:
+        if (connectFrom >= 0 && state) finishConnect(state->index());
+        else if (state) startConnect(state->index());
+        else cancelConnect();
+        return;
+    case Tool::Delete:
+        deleteMachineItemAt(event->pos());
+        return;
+    case Tool::Copy:
+        if (state) duplicateStateAt(state->index());
+        return;
+    default:
+        break;
+    }
+
+    const bool adding = event->modifiers() & Qt::ShiftModifier;
+    if (state)
+    {
+        if (!state->isSelected())
+        {
+            if (!adding) graphicsScene->clearSelection();
+            state->setSelected(true);
+        }
+        startStateDrag(state->index(), scenePosition);
+    }
+    else if (TransitionItem* transition = transitionItemAt(event->pos()))
+    {
+        if (!adding) graphicsScene->clearSelection();
+        transition->setSelected(true);
+    }
+    else
+    {
+        if (!adding) graphicsScene->clearSelection();
+        startBox(scenePosition);
+    }
+}
+
+std::vector<int> Canvas::selectedStateIndices() const
+{
+    std::vector<int> indices;
+    for (StateItem* item : stateItems)
+        if (item->isSelected()) indices.push_back(item->index());
+    return indices;
+}
+
+void Canvas::selectStates(const std::vector<int>& stateIndices)
+{
+    graphicsScene->clearSelection();
+    for (int index : stateIndices)
+        if (index >= 0 && index < static_cast<int>(stateItems.size())) stateItems[index]->setSelected(true);
+}
+
+void Canvas::duplicateStateAt(int stateIndex)
+{
+    const StateMachine piece = project.machine.extract({ stateIndex });
+    const Point origin = piece.states.front().position;
+    const QPointF target = constrainStatePosition(QPointF(origin.x, origin.y) + QPointF(3 * Board::Grid, 3 * Board::Grid));
+    std::vector<int> added;
+    changeMachine([this, &added, piece, origin, target]() {
+        added = project.machine.insert(piece, { target.x() - origin.x, target.y() - origin.y });
+        return true;
+    });
+    selectStates(added);
+}
+
+bool Canvas::hasMachineSelection() const
+{
+    for (StateItem* item : stateItems) if (item->isSelected()) return true;
+    for (TransitionItem* item : transitionItems) if (item->isSelected()) return true;
+    return false;
+}
+
+StateMachine Canvas::copyMachineSelection() const
+{
+    return project.machine.extract(selectedStateIndices());
+}
+
+void Canvas::pasteMachine(const StateMachine& piece)
+{
+    if (!isStateMachine() || piece.states.empty()) return;
+
+    QPointF center;
+    for (const FsmState& state : piece.states) center += QPointF(state.position.x, state.position.y);
+    center /= static_cast<double>(piece.states.size());
+    const QPointF anchor = viewport()->rect().contains(viewport()->mapFromGlobal(QCursor::pos())) ? pastePosition()
+                                                                                                  : mapToScene(viewport()->rect().center());
+    const QPointF offset = snapToGrid(anchor - center);
+
+    std::vector<int> added;
+    changeMachine([this, &added, &piece, offset]() {
+        StateMachine fitted = piece;
+        fitted.resizeSignals(project.dataInputCount(), project.portCount(PinType::Output));
+        added = project.machine.insert(fitted, { offset.x(), offset.y() });
+        for (int index : added)
+        {
+            Point& position = project.machine.states[index].position;
+            const QPointF inside = constrainStatePosition(QPointF(position.x, position.y));
+            position = { inside.x(), inside.y() };
+        }
+        return true;
+    });
+    selectStates(added);
+}
+
+void Canvas::machineMouseMove(const QPointF& scenePosition)
+{
+    if (draggedState >= 0) moveStateTo(scenePosition);
+    else if (connectPreview) updateConnectPreview(scenePosition);
+}
+
+void Canvas::updateConnectPreview(const QPointF& scenePosition)
+{
+    const Point center = project.machine.states[connectFrom].position;
+    const QPointF from(center.x, center.y);
+    const QLineF line(from, scenePosition);
+    if (line.length() < StateMachine::StateRadius)
+    {
+        connectPreview->setPath(QPainterPath());
+        return;
+    }
+
+    const QPointF direction = (scenePosition - from) / line.length();
+    const QPointF across(-direction.y(), direction.x());
+    const QPointF base = scenePosition - direction * 12.0;
+    QPainterPath path(from + direction * StateMachine::StateRadius);
+    path.lineTo(base);
+    path.addPolygon(QPolygonF({ scenePosition, base + across * 7.0, base - across * 7.0, scenePosition }));
+    connectPreview->setPath(path);
+}
+
+void Canvas::addStateAt(const QPointF& scenePosition)
+{
+    const QPointF center = constrainStatePosition(scenePosition);
+    changeMachine([this, center]() {
+        project.machine.addState({ center.x(), center.y() }, project.portCount(PinType::Output));
+        return true;
+    });
+}
+
+void Canvas::startStateDrag(int stateIndex, const QPointF& scenePosition)
+{
+    const Point center = project.machine.states[stateIndex].position;
+    draggedState = stateIndex;
+    stateDragMoved = false;
+    stateDragOffset = QPointF(center.x, center.y) - scenePosition;
+    draggedGroup = selectedStateIndices();
+    draggedGroupOrigins.clear();
+    for (int index : draggedGroup) draggedGroupOrigins.push_back(project.machine.states[index].position);
+}
+
+void Canvas::moveStateTo(const QPointF& scenePosition)
+{
+    const Point anchorOrigin = draggedGroupOrigins[std::find(draggedGroup.begin(), draggedGroup.end(), draggedState) - draggedGroup.begin()];
+    const QPointF anchorTarget = constrainStatePosition(scenePosition + stateDragOffset);
+    const QPointF delta = anchorTarget - QPointF(anchorOrigin.x, anchorOrigin.y);
+    const Point current = project.machine.states[draggedState].position;
+    if (anchorTarget == QPointF(current.x, current.y)) return;
+
+    if (!stateDragMoved) notifyBeforeChange();
+    stateDragMoved = true;
+    for (size_t i = 0; i < draggedGroup.size(); ++i)
+    {
+        const QPointF moved = constrainStatePosition(QPointF(draggedGroupOrigins[i].x, draggedGroupOrigins[i].y) + delta);
+        project.machine.states[draggedGroup[i]].position = { moved.x(), moved.y() };
+    }
+    rebuildMachineItems();
+    selectStates(draggedGroup);
+}
+
+void Canvas::finishStateDrag()
+{
+    draggedState = -1;
+    stateDragMoved = false;
+    draggedGroup.clear();
+    draggedGroupOrigins.clear();
+}
+
+void Canvas::startConnect(int stateIndex)
+{
+    cancelConnect();
+    connectFrom = stateIndex;
+    QPen pen = WireItem::wirePen();
+    pen.setWidthF(2.5);
+    pen.setJoinStyle(Qt::MiterJoin);
+    connectPreview = graphicsScene->addPath(QPainterPath(), pen, pen.color());
+    connectPreview->setZValue(3);
+}
+
+void Canvas::finishConnect(int stateIndex)
+{
+    const int from = connectFrom;
+    cancelConnect();
+    changeMachine([this, from, stateIndex]() {
+        project.machine.addTransition(from, stateIndex, project.dataInputCount(), project.portCount(PinType::Output));
+        return true;
+    });
+    editTransition(static_cast<int>(project.machine.transitions.size()) - 1);
+}
+
+void Canvas::cancelConnect()
+{
+    connectFrom = -1;
+    delete connectPreview;
+    connectPreview = nullptr;
+}
+
+bool Canvas::editMachineItemAt(const QPoint& viewPosition)
+{
+    if (StateItem* state = stateItemAt(viewPosition))
+    {
+        finishStateDrag();
+        editState(state->index());
+        return true;
+    }
+    if (TransitionItem* transition = transitionItemAt(viewPosition))
+    {
+        editTransition(transition->index());
+        return true;
+    }
+    return false;
+}
+
+void Canvas::editState(int stateIndex)
+{
+    StateMachine& machine = project.machine;
+    const std::optional<StateEdit> edited = editStateDialog(this, machine.states[stateIndex], outputNames(),
+                                                            machine.startState == stateIndex,
+                                                            machine.effectiveDefaultState() == stateIndex);
+    if (!edited) return;
+    if (edited->name != machine.states[stateIndex].name && machine.isStateNameTaken(edited->name))
+    {
+        QMessageBox::warning(this, "Name taken", "Another state is already named " + QString::fromStdString(edited->name) + ".");
+        return;
+    }
+
+    changeMachine([this, stateIndex, edit = *edited]() {
+        StateMachine& target = project.machine;
+        FsmState& state = target.states[stateIndex];
+        state.name = edit.name;
+        state.outputs = edit.outputs;
+        state.noMatch = edit.noMatch;
+        if (edit.isStart) target.startState = stateIndex;
+        if (edit.isDefault) target.defaultState = stateIndex;
+        else if (target.defaultState == stateIndex) target.defaultState = -1;
+        return true;
+    });
+}
+
+void Canvas::editTransition(int transitionIndex)
+{
+    const StateMachine& machine = project.machine;
+    const FsmTransition& transition = machine.transitions[transitionIndex];
+    const QString title = "Arrow " + QString::fromStdString(machine.states[transition.from].name) + " \u2192 "
+                          + QString::fromStdString(machine.states[transition.to].name);
+    const std::optional<TransitionEdit> edited = editTransitionDialog(this, transition, title, dataInputNames(), outputNames());
+    if (!edited) return;
+
+    changeMachine([this, transitionIndex, edit = *edited]() {
+        FsmTransition& target = project.machine.transitions[transitionIndex];
+        target.condition = edit.condition;
+        target.outputs = edit.outputs;
+        return true;
+    });
+}
+
+bool Canvas::showMachineMenu(const QPoint& viewPosition)
+{
+    StateItem* state = stateItemAt(viewPosition);
+    TransitionItem* transition = state ? nullptr : transitionItemAt(viewPosition);
+    if (!state && !transition) return false;
+
+    graphicsScene->clearSelection();
+    QMenu menu(this);
+    QAction* edit = menu.addAction(state ? "Edit State..." : "Edit Arrow...");
+    QAction* makeStart = state ? menu.addAction("Set as Start State") : nullptr;
+    QAction* makeDefault = state ? menu.addAction("Set as Default State") : nullptr;
+    menu.addSeparator();
+    QAction* remove = menu.addAction("Delete");
+
+    QAction* chosen = menu.exec(viewport()->mapToGlobal(viewPosition));
+    if (!chosen) return true;
+    const int index = state ? state->index() : transition->index();
+    if (chosen == edit) state ? editState(index) : editTransition(index);
+    else if (chosen == makeStart) changeMachine([this, index]() { project.machine.startState = index; return true; });
+    else if (chosen == makeDefault) changeMachine([this, index]() { project.machine.defaultState = index; return true; });
+    else if (chosen == remove)
+        changeMachine([this, index, isState = state != nullptr]() {
+            if (isState) project.machine.removeState(index);
+            else project.machine.removeTransition(index);
+            return true;
+        });
+    return true;
+}
+
+void Canvas::deleteMachineItemAt(const QPoint& viewPosition)
+{
+    if (StateItem* state = stateItemAt(viewPosition))
+    {
+        const int index = state->index();
+        changeMachine([this, index]() { project.machine.removeState(index); return true; });
+    }
+    else if (TransitionItem* transition = transitionItemAt(viewPosition))
+    {
+        const int index = transition->index();
+        changeMachine([this, index]() { project.machine.removeTransition(index); return true; });
+    }
+}
+
+bool Canvas::deleteSelectedMachineItems()
+{
+    if (!isStateMachine()) return false;
+    std::vector<int> states;
+    std::vector<int> transitions;
+    for (StateItem* item : stateItems) if (item->isSelected()) states.push_back(item->index());
+    for (TransitionItem* item : transitionItems) if (item->isSelected()) transitions.push_back(item->index());
+    if (states.empty() && transitions.empty()) return true;
+
+    changeMachine([this, states, transitions]() {
+        for (auto index = transitions.rbegin(); index != transitions.rend(); ++index) project.machine.removeTransition(*index);
+        for (auto index = states.rbegin(); index != states.rend(); ++index) project.machine.removeState(*index);
+        return true;
+    });
+    return true;
+}
+
+void Canvas::changeMachine(const std::function<bool()>& change)
+{
+    notifyBeforeChange();
+    if (!change())
+    {
+        notifyChangeCancelled();
+        return;
+    }
+    rebuildMachineItems();
+    graphicsScene->update();
+}
+
+double Canvas::sideZone() const
+{
+    return isStateMachine() ? 0.0 : Board::PortZone;
+}
+
+void Canvas::showMachinePinMenu(const QPoint& viewPosition)
+{
+    graphicsScene->clearSelection();
+    contextScenePosition = mapToScene(viewPosition);
+    QMenu menu(this);
+    QAction* addInput = menu.addAction("Add input pin");
+    QAction* addOutput = menu.addAction("Add output pin");
+    QAction* removeInput = menu.addAction("Remove last input pin");
+    QAction* removeOutput = menu.addAction("Remove last output pin");
+    removeInput->setEnabled(project.dataInputCount() > BoardLayout::MinimumPortCount);
+    removeOutput->setEnabled(project.portCount(PinType::Output) > BoardLayout::MinimumPortCount);
+
+    QMenu* rename = menu.addMenu("Rename pin");
+    for (int i = 0; i < static_cast<int>(project.ports.size()); ++i)
+        if (!isControlPortName(project.ports[i].name))
+            connect(rename->addAction(QString::fromStdString(project.ports[i].name)), &QAction::triggered, this,
+                    [this, i]() { renamePortAt(i); });
+
+    if (!editActions.isEmpty())
+    {
+        menu.addSeparator();
+        menu.addActions(editActions);
+    }
+
+    contextMenuActive = true;
+    QAction* chosen = menu.exec(viewport()->mapToGlobal(viewPosition));
+    contextMenuActive = false;
+    if (chosen == addInput) changePorts([this]() { return project.addPort(PinType::Input); });
+    else if (chosen == addOutput) changePorts([this]() { return project.addPort(PinType::Output); });
+    else if (chosen == removeInput) changePorts([this]() { return project.removePort(PinType::Input); });
+    else if (chosen == removeOutput) changePorts([this]() { return project.removePort(PinType::Output); });
 }

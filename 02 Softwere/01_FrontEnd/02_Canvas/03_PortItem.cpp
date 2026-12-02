@@ -27,7 +27,7 @@ PortItem::PortItem(int portIndex, const QString& name, Direction direction, Proj
     QFont font = label->font();
     font.setPixelSize(Board::TextSize);
     label->setFont(font);
-    label->setBrush(project.kind == DocumentKind::Module ? QColor(55, 60, 68) : QColor(38, 70, 30));
+    label->setBrush(project.isModuleLike() ? QColor(55, 60, 68) : QColor(38, 70, 30));
     const QRectF textBox = label->boundingRect();
     const double textY = (rect().height() - textBox.height()) / 2;
     label->setPos(isInput ? rect().width() - 20 - textBox.width() : 20, textY);

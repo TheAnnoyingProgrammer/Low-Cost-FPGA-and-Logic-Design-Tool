@@ -46,6 +46,53 @@ Port portFromJson(const Json& json)
     return { json.at("name"), pinTypeFromString(json.value("direction", "input")), { 0.0, json.value("y", 0.0) } };
 }
 
+namespace
+{
+const std::string holdRuleText = "hold";
+const std::string defaultRuleText = "default";
+
+Json toJson(const FsmState& state)
+{
+    return { {"name", state.name}, {"x", state.position.x}, {"y", state.position.y}, {"outputs", state.outputs},
+            {"else", state.noMatch == NoMatchRule::Hold ? holdRuleText : defaultRuleText} };
+}
+
+FsmState stateFromJson(const Json& json)
+{
+    return { json.value("name", ""), { json.value("x", 0.0), json.value("y", 0.0) }, json.value("outputs", ""),
+            json.value("else", holdRuleText) == defaultRuleText ? NoMatchRule::GoToDefault : NoMatchRule::Hold };
+}
+
+Json toJson(const FsmTransition& transition)
+{
+    return { {"from", transition.from}, {"to", transition.to}, {"condition", transition.condition}, {"outputs", transition.outputs} };
+}
+
+FsmTransition transitionFromJson(const Json& json)
+{
+    return { json.value("from", 0), json.value("to", 0), json.value("condition", ""), json.value("outputs", "") };
+}
+}
+
+Json toJson(const StateMachine& machine)
+{
+    Json states = Json::array();
+    for (const FsmState& state : machine.states) states.push_back(toJson(state));
+    Json transitions = Json::array();
+    for (const FsmTransition& transition : machine.transitions) transitions.push_back(toJson(transition));
+    return { {"states", states}, {"transitions", transitions}, {"start", machine.startState}, {"default", machine.defaultState} };
+}
+
+StateMachine stateMachineFromJson(const Json& json)
+{
+    StateMachine machine;
+    for (const Json& state : json.value("states", Json::array())) machine.states.push_back(stateFromJson(state));
+    for (const Json& transition : json.value("transitions", Json::array())) machine.transitions.push_back(transitionFromJson(transition));
+    machine.startState = json.value("start", machine.states.empty() ? -1 : 0);
+    machine.defaultState = json.value("default", -1);
+    return machine;
+}
+
 Json toJson(const Definition& definition)
 {
     return { {"name", definition.name},
@@ -55,7 +102,8 @@ Json toJson(const Definition& definition)
             {"wires", toJsonArray(definition.wires)},
             {"ports", toJsonArray(definition.ports)},
             {"width", definition.boardWidth},
-            {"height", definition.boardHeight} };
+            {"height", definition.boardHeight},
+            {"machine", definition.isStateMachine ? toJson(definition.machine) : Json(nullptr)} };
 }
 
 Pin pinFromJson(const Json& json)
@@ -90,6 +138,8 @@ Definition definitionFromJson(const Json& json)
     definition.ports = fromJsonArray<Port>(json.value("ports", Json::array()), portFromJson);
     definition.boardWidth = json.value("width", 0.0);
     definition.boardHeight = json.value("height", 0.0);
+    definition.isStateMachine = json.contains("machine") && json.at("machine").is_object();
+    if (definition.isStateMachine) definition.machine = stateMachineFromJson(json.at("machine"));
     layoutPorts(definition.ports, definition.boardWidth, true);
     return definition;
 }

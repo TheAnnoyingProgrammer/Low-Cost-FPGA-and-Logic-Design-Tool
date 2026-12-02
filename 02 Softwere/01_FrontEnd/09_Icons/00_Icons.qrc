@@ -4,5 +4,6 @@
         <file>move.png</file>
         <file>copy.png</file>
         <file>delete.png</file>
+        <file>arrow.png</file>
     </qresource>
 </RCC>

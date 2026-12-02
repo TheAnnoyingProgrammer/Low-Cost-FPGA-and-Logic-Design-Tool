@@ -19,6 +19,8 @@ Wire wireFromJson(const Json& json);
 Instance instanceFromJson(const Json& json);
 Definition definitionFromJson(const Json& json);
 Port portFromJson(const Json& json);
+Json toJson(const StateMachine& machine);
+StateMachine stateMachineFromJson(const Json& json);
 
 template <typename T>
 Json toJsonArray(const std::vector<T>& items)

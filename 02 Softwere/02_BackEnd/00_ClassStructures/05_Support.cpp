@@ -29,6 +29,11 @@ double nextFreePortY(const std::vector<Port>& ports, PinType direction)
 }
 }
 
+bool isControlPortName(const std::string& portName)
+{
+    return portName == clockPortName || portName == resetPortName;
+}
+
 void layoutPorts(std::vector<Port>& ports, double boardWidth, bool keepHeights)
 {
     int inputIndex = 0;

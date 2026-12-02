@@ -31,6 +31,7 @@ const QString projectFileFilter = "BuddyBoard Project (*.bbproj)";
 const QString moduleFileFilter = "BuddyBoard Module (*.bbmod)";
 const QString anyFileFilter = "BuddyBoard Files (*.bbproj *.bbmod)";
 const QString defaultModuleName = "Module";
+const QString defaultStateMachineName = "StateMachine";
 const int defaultModuleInputs = 2;
 const int defaultModuleOutputs = 1;
 const int maximumModulePins = 64;
@@ -70,7 +71,7 @@ void markSaved(FileState& state)
 
 bool isModule(const Project& project)
 {
-    return project.kind == DocumentKind::Module;
+    return project.isModuleLike();
 }
 
 void updateWindowState(FileState& state)
@@ -178,13 +179,13 @@ void newProject(FileState& state)
     showReplacedProject(state);
 }
 
-std::optional<ModuleSpec> askForModuleSpec(QWidget* parent)
+std::optional<ModuleSpec> askForModuleSpec(QWidget* parent, const QString& title, const QString& defaultName)
 {
     QDialog dialog(parent);
-    dialog.setWindowTitle("New Module");
+    dialog.setWindowTitle(title);
     auto* form = new QFormLayout(&dialog);
 
-    auto* name = new QLineEdit(defaultModuleName, &dialog);
+    auto* name = new QLineEdit(defaultName, &dialog);
     auto* inputs = new QSpinBox(&dialog);
     inputs->setRange(BoardLayout::MinimumPortCount, maximumModulePins);
     inputs->setValue(defaultModuleInputs);
@@ -214,9 +215,11 @@ void placeAndEnterModule(FileState& state, const std::string& moduleName)
     if (instanceIndex >= 0) state.workspace.enterModule(instanceIndex);
 }
 
-void newModule(FileState& state)
+using ModuleMaker = Project (*)(const std::string&, int, int);
+
+void createModule(FileState& state, const QString& title, const QString& defaultName, ModuleMaker make)
 {
-    const std::optional<ModuleSpec> spec = askForModuleSpec(state.window);
+    const std::optional<ModuleSpec> spec = askForModuleSpec(state.window, title, defaultName);
     if (!spec) return;
 
     Project& current = state.workspace.currentProject();
@@ -227,8 +230,18 @@ void newModule(FileState& state)
         return;
     }
 
-    current.storeModule(Project::makeModule(name, spec->inputCount, spec->outputCount).toModuleDefinition());
+    current.storeModule(make(name, spec->inputCount, spec->outputCount).toModuleDefinition());
     placeAndEnterModule(state, name);
+}
+
+void newModule(FileState& state)
+{
+    createModule(state, "New Module", defaultModuleName, &Project::makeModule);
+}
+
+void newStateMachine(FileState& state)
+{
+    createModule(state, "New State Machine", defaultStateMachineName, &Project::makeStateMachine);
 }
 
 void openModuleFile(FileState& state, const QString& path, const std::string& moduleName)
@@ -320,6 +333,7 @@ void buildFileMenu(QMenuBar* menuBar, Workspace& workspace, Pipeline& pipeline)
     QMenu* menu = menuBar->addMenu("File");
     addFileAction(menu, "New Project", QKeySequence::New, [state]() { newProject(*state); });
     addFileAction(menu, "New Module...", QKeySequence("Ctrl+Shift+N"), [state]() { newModule(*state); });
+    addFileAction(menu, "New State Machine...", QKeySequence("Ctrl+Shift+M"), [state]() { newStateMachine(*state); });
     addFileAction(menu, "Open...", QKeySequence::Open, [state]() { openFile(*state); });
     addFileAction(menu, "Import Module...", QKeySequence("Ctrl+I"), [state]() { importModuleFile(*state); });
     menu->addSeparator();

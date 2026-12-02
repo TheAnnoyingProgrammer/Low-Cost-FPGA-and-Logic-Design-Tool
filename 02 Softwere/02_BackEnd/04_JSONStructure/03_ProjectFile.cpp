@@ -22,6 +22,21 @@ void rememberLibraryPath(Project& project, const std::string& libraryPath)
 
 const std::string moduleKindText = "module";
 const std::string projectKindText = "project";
+const std::string stateMachineKindText = "statemachine";
+
+DocumentKind kindFromText(const std::string& text)
+{
+    if (text == moduleKindText) return DocumentKind::Module;
+    if (text == stateMachineKindText) return DocumentKind::StateMachine;
+    return DocumentKind::Project;
+}
+
+std::string kindToText(DocumentKind kind)
+{
+    if (kind == DocumentKind::Module) return moduleKindText;
+    if (kind == DocumentKind::StateMachine) return stateMachineKindText;
+    return projectKindText;
+}
 
 void fillPortsFromJson(Project& project, const Json& json)
 {
@@ -38,11 +53,11 @@ void fillModulesFromJson(Project& project, const Json& json)
 void fillProjectFromJson(Project& project, const Json& json)
 {
     project.name = json.value("name", "Untitled");
-    project.kind = json.value("kind", projectKindText) == moduleKindText ? DocumentKind::Module : DocumentKind::Project;
-    project.boardWidth = json.value("width", project.kind == DocumentKind::Module ? BoardLayout::ModuleWidth
-                                                                                  : BoardLayout::ProjectWidth);
+    project.kind = kindFromText(json.value("kind", projectKindText));
+    project.boardWidth = json.value("width", project.isModuleLike() ? BoardLayout::ModuleWidth : BoardLayout::ProjectWidth);
     fillPortsFromJson(project, json);
     project.storedHeight = json.value("height", 0.0);
+    if (json.contains("machine") && json.at("machine").is_object()) project.machine = stateMachineFromJson(json.at("machine"));
     fillModulesFromJson(project, json);
     for (const std::string& libraryPath : json.value("libraries", std::vector<std::string>{}))
         importLibrary(project, libraryPath);
@@ -63,7 +78,8 @@ Json modulesToJson(const Project& project)
 Json projectToJson(const Project& project)
 {
     return { {"name", project.name},
-            {"kind", project.kind == DocumentKind::Module ? moduleKindText : projectKindText},
+            {"kind", kindToText(project.kind)},
+            {"machine", project.isStateMachine() ? toJson(project.machine) : Json(nullptr)},
             {"width", project.boardWidth},
             {"height", project.boardHeight()},
             {"ports", toJsonArray(project.ports)},
@@ -110,8 +126,8 @@ bool loadProject(Project& project, const std::string& path)
 bool importModule(Project& project, const std::string& modulePath)
 {
     Project module;
-    if (!loadProject(module, modulePath) || module.kind != DocumentKind::Module) return false;
-    if (project.kind == DocumentKind::Module && module.name == project.name) return false;
+    if (!loadProject(module, modulePath) || !module.isModuleLike()) return false;
+    if (project.isModuleLike() && module.name == project.name) return false;
 
     project.mergeModulesFrom(module);
     project.storeModule(module.toModuleDefinition());

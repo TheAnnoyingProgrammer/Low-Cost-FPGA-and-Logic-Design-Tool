@@ -6,6 +6,7 @@
 #include "03_Instance.h"
 #include "04_Wire.h"
 #include "05_Support.h"
+#include "07_StateMachine.h"
 
 class Definition
 {
@@ -25,6 +26,8 @@ public:
     std::vector<Port> ports;
     double boardWidth = 0.0;
     double boardHeight = 0.0;
+    bool isStateMachine = false;
+    StateMachine machine;
 
     bool isBuiltIn() const;
     bool isModule() const;

@@ -2,18 +2,24 @@
 
 #include <QGraphicsView>
 #include <QKeySequence>
+#include <QStringList>
 #include <QList>
 #include <functional>
 #include <optional>
 #include <string>
 #include <vector>
 #include "02_BackEnd/00_ClassStructures/05_Support.h"
+#include "02_BackEnd/00_ClassStructures/07_StateMachine.h"
 
 class Project;
 struct Wire;
 class GateItem;
 class PinItem;
 class PortItem;
+class QGraphicsPathItem;
+class StateItem;
+class TransitionItem;
+struct FsmTransition;
 class WireItem;
 class QGraphicsPathItem;
 class QGraphicsRectItem;
@@ -41,7 +47,7 @@ constexpr double Step = 1.15;
 class Canvas : public QGraphicsView
 {
 public:
-    enum class Tool { Select, Wire, Move, Copy, Delete, Place };
+    enum class Tool { Select, Wire, Move, Copy, Delete, Place, State };
     using ToolChanged = std::function<void(Tool, const std::string&)>;
     using EditCallback = std::function<void()>;
     using DuplicateCallback = std::function<int(int)>;
@@ -66,6 +72,8 @@ public:
     void onProjectReplaced(EditCallback callback);
     void onModuleOpenRequested(ModuleCallback callback);
     void onLeaveRequested(EditCallback callback);
+    void onModulesChanged(EditCallback callback);
+    void notifyModulesChanged();
     void setEditActions(const QList<QAction*>& actions);
 
     void cancelCurrentAction();
@@ -78,6 +86,11 @@ public:
     void carrySelection(const QPointF& anchor);
     QPointF pastePosition() const;
     int placeGateNearCursor(const std::string& definitionId);
+    bool deleteSelectedMachineItems();
+    bool hasMachineSelection() const;
+    StateMachine copyMachineSelection() const;
+    void pasteMachine(const StateMachine& piece);
+    bool isStateMachine() const;
 
     static QPointF snapToGrid(const QPointF& point);
     static QPointF constrainGatePosition(const QPointF& position, const QSizeF& size, const Project& project);
@@ -134,7 +147,40 @@ private:
     std::optional<PinType> portStripAt(const QPoint& viewPosition) const;
     void showPortMenu(PinType side, const QPoint& viewPosition);
     void renamePort(PortItem* port);
+    void renamePortAt(int portIndex);
+    double sideZone() const;
+    void showMachinePinMenu(const QPoint& viewPosition);
+    void addModuleActions(QMenu& menu, int instanceIndex);
+    void renameModuleOf(int instanceIndex);
+    void createVariantOf(int instanceIndex);
+    void changeModules(const std::function<bool()>& change);
     void changePorts(const std::function<bool()>& change);
+    void rebuildMachineItems();
+    QStringList dataInputNames() const;
+    QStringList outputNames() const;
+    QString transitionLabel(const FsmTransition& transition) const;
+    StateItem* stateItemAt(const QPoint& viewPosition) const;
+    TransitionItem* transitionItemAt(const QPoint& viewPosition) const;
+    QPointF constrainStatePosition(const QPointF& scenePosition) const;
+    void machineMousePress(QMouseEvent* event);
+    void machineMouseMove(const QPointF& scenePosition);
+    void addStateAt(const QPointF& scenePosition);
+    void startStateDrag(int stateIndex, const QPointF& scenePosition);
+    std::vector<int> selectedStateIndices() const;
+    void duplicateStateAt(int stateIndex);
+    void selectStates(const std::vector<int>& stateIndices);
+    void updateConnectPreview(const QPointF& scenePosition);
+    void moveStateTo(const QPointF& scenePosition);
+    void finishStateDrag();
+    void startConnect(int stateIndex);
+    void finishConnect(int stateIndex);
+    void cancelConnect();
+    bool editMachineItemAt(const QPoint& viewPosition);
+    void editState(int stateIndex);
+    void editTransition(int transitionIndex);
+    bool showMachineMenu(const QPoint& viewPosition);
+    void deleteMachineItemAt(const QPoint& viewPosition);
+    void changeMachine(const std::function<bool()>& change);
     void applyZoom();
     void addZoomShortcuts();
     void addViewShortcut(const QList<QKeySequence>& shortcuts, std::function<void()> handler);
@@ -308,8 +354,18 @@ private:
     EditCallback projectReplacedCallback;
     ModuleCallback moduleOpenRequested;
     EditCallback leaveRequested;
+    EditCallback modulesChanged;
     int activeResize = NoEdge;
     PortItem* draggedPort = nullptr;
+    std::vector<StateItem*> stateItems;
+    std::vector<TransitionItem*> transitionItems;
+    int draggedState = -1;
+    bool stateDragMoved = false;
+    QPointF stateDragOffset;
+    std::vector<int> draggedGroup;
+    std::vector<Point> draggedGroupOrigins;
+    int connectFrom = -1;
+    QGraphicsPathItem* connectPreview = nullptr;
     bool portDragMoved = false;
     bool viewCentered = false;
     QList<QAction*> editActions;

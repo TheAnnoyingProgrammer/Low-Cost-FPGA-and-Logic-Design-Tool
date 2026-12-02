@@ -15,6 +15,8 @@ namespace
 {
 const std::string primitiveLibraryName = "Primitive";
 const std::vector<std::string> mainGateNames{ "NOT", "AND", "OR", "XOR" };
+const QString stateKey = "state";
+const QString placePrefix = "place:";
 
 QString keyFor(Canvas::Tool tool, const std::string& definitionId)
 {
@@ -25,6 +27,7 @@ QString keyFor(Canvas::Tool tool, const std::string& definitionId)
     case Canvas::Tool::Copy:   return "copy";
     case Canvas::Tool::Delete: return "delete";
     case Canvas::Tool::Place:  return "place:" + QString::fromStdString(definitionId);
+    case Canvas::Tool::State:  return stateKey;
     case Canvas::Tool::Select: break;
     }
     return {};
@@ -36,6 +39,7 @@ void activate(Canvas* canvas, const QString& key)
     else if (key == "move")   canvas->setTool(Canvas::Tool::Move);
     else if (key == "copy")   canvas->setTool(Canvas::Tool::Copy);
     else if (key == "delete") canvas->setTool(Canvas::Tool::Delete);
+    else if (key == stateKey) canvas->setTool(Canvas::Tool::State);
     else if (key.startsWith("place:"))
         canvas->setTool(Canvas::Tool::Place, key.mid(6).toStdString());
 }
@@ -76,27 +80,41 @@ void addMainGates(QToolBar* bar, QActionGroup* group, const Project& project)
             addTool(bar, group, QString::fromStdString(gateName), placeKey(primitiveLibraryName, gateName));
 }
 
-void fillOtherGatesMenu(QMenu* menu, QActionGroup* group, const Project& project)
+void clearMenu(QMenu* menu, QActionGroup* group)
 {
     for (QAction* action : menu->actions())
     {
         group->removeAction(action);
         delete action;
     }
-    for (const auto& [libraryName, library] : project.libraries)
-        for (const auto& [definitionName, definition] : library.getDefinitions())
-            if (!isMainGate(libraryName, definitionName))
-                addTool(menu, group, QString::fromStdString(definitionName), placeKey(libraryName, definitionName));
 }
 
-QMenu* addOtherGatesButton(QToolBar* bar)
+void fillOtherGatesMenu(QMenu* menu, QActionGroup* group, const Project& project)
+{
+    clearMenu(menu, group);
+    for (const auto& [libraryName, library] : project.libraries)
+        if (libraryName != modulesLibraryName)
+            for (const auto& [definitionName, definition] : library.getDefinitions())
+                if (!isMainGate(libraryName, definitionName))
+                    addTool(menu, group, QString::fromStdString(definitionName), placeKey(libraryName, definitionName));
+}
+
+void fillModulesMenu(QMenu* menu, QActionGroup* group, const Project& project)
+{
+    clearMenu(menu, group);
+    for (const Definition* module : project.modules())
+        addTool(menu, group, QString::fromStdString(module->name), placeKey(modulesLibraryName, module->name));
+    if (menu->isEmpty()) menu->addAction("No modules yet")->setEnabled(false);
+}
+
+QMenu* addDropdownButton(QToolBar* bar, const QString& text, std::vector<QAction*>& gateOnlyItems)
 {
     auto* button = new QToolButton(bar);
-    button->setText("Other Gates");
+    button->setText(text);
     button->setPopupMode(QToolButton::InstantPopup);
     auto* menu = new QMenu(button);
     button->setMenu(menu);
-    bar->addWidget(button);
+    gateOnlyItems.push_back(bar->addWidget(button));
     return menu;
 }
 
@@ -112,6 +130,24 @@ void syncCheckedTool(QActionGroup* group, Canvas::Tool tool, const std::string& 
     if (QAction* checked = group->checkedAction())
         checked->setChecked(false);
 }
+
+void showConnectToolAs(QAction* connectTool, bool isMachine)
+{
+    const QString name = isMachine ? "Arrow" : "Wire";
+    connectTool->setIcon(QIcon(":/icons/" + QString(isMachine ? "arrow" : "wire") + ".png"));
+    connectTool->setText(name);
+    connectTool->setToolTip(name);
+}
+
+void updateToolAvailability(QActionGroup* group, const std::vector<QAction*>& gateOnlyItems,
+                            const std::vector<QAction*>& machineOnlyItems, const Project& project)
+{
+    const bool isMachine = project.isStateMachine();
+    for (QAction* item : gateOnlyItems) item->setVisible(!isMachine);
+    for (QAction* item : machineOnlyItems) item->setVisible(isMachine);
+    for (QAction* action : group->actions())
+        if (action->data().toString() == "wire") showConnectToolAs(action, isMachine);
+}
 }
 
 void buildComponentBar(QToolBar* bar, Workspace& workspace)
@@ -125,8 +161,13 @@ void buildComponentBar(QToolBar* bar, Workspace& workspace)
     addIconTool(bar, group, "Delete", "delete");
     bar->addSeparator();
 
+    std::vector<QAction*> gateOnlyItems;
+    const int actionsBeforeGates = static_cast<int>(group->actions().size());
     addMainGates(bar, group, workspace.mainProject());
-    QMenu* otherGates = addOtherGatesButton(bar);
+    for (int i = actionsBeforeGates; i < static_cast<int>(group->actions().size()); ++i) gateOnlyItems.push_back(group->actions()[i]);
+    QMenu* otherGates = addDropdownButton(bar, "Other Gates", gateOnlyItems);
+    QMenu* myModules = addDropdownButton(bar, "My Modules", gateOnlyItems);
+    const std::vector<QAction*> machineOnlyItems{ addTool(bar, group, "New State", stateKey) };
 
     QObject::connect(group, &QActionGroup::triggered, bar, [&workspace](QAction* action) {
         Canvas* canvas = workspace.currentCanvas();
@@ -140,9 +181,13 @@ void buildComponentBar(QToolBar* bar, Workspace& workspace)
         });
     });
 
-    workspace.onCurrentChanged([&workspace, group, otherGates]() {
+    workspace.onCurrentChanged([&workspace, group, otherGates, myModules, gateOnlyItems, machineOnlyItems]() {
         fillOtherGatesMenu(otherGates, group, workspace.currentProject());
+        fillModulesMenu(myModules, group, workspace.currentProject());
+        updateToolAvailability(group, gateOnlyItems, machineOnlyItems, workspace.currentProject());
         syncCheckedTool(group, workspace.currentCanvas()->currentTool(), {});
     });
     fillOtherGatesMenu(otherGates, group, workspace.currentProject());
+    fillModulesMenu(myModules, group, workspace.currentProject());
+    updateToolAvailability(group, gateOnlyItems, machineOnlyItems, workspace.currentProject());
 }

@@ -239,6 +239,148 @@ void collectUsedModules(const std::vector<Instance>& instances, std::vector<cons
     }
 }
 
+std::vector<const Port*> portsWhere(const std::vector<Port>& ports, PinType direction, bool includeControl)
+{
+    std::vector<const Port*> found;
+    for (const Port& port : ports)
+        if (port.direction == direction && (includeControl || !isControlPortName(port.name))) found.push_back(&port);
+    return found;
+}
+
+int stateBitWidth(size_t stateCount)
+{
+    int width = 1;
+    while ((size_t(1) << width) < stateCount) ++width;
+    return width;
+}
+
+std::string stateConstant(const FsmState& state)
+{
+    return "S_" + identifier(state.name);
+}
+
+std::string conditionExpression(const std::string& condition, const std::vector<const Port*>& inputs)
+{
+    std::string expression;
+    for (size_t i = 0; i < condition.size() && i < inputs.size(); ++i)
+    {
+        if (condition[i] == StateMachine::Unset) continue;
+        if (!expression.empty()) expression += " && ";
+        expression += (condition[i] == StateMachine::Low ? "!" : "") + identifier(inputs[i]->name);
+    }
+    return expression.empty() ? "1'b1" : expression;
+}
+
+char resolvedOutput(const std::string& primary, const std::string& fallback, size_t index)
+{
+    if (index < primary.size() && primary[index] != StateMachine::Unset) return primary[index];
+    if (index < fallback.size()) return fallback[index];
+    return StateMachine::Unset;
+}
+
+void writeOutputAssignments(std::ostringstream& out, const std::string& indentation, const std::vector<const Port*>& outputs,
+                            const std::string& primary, const std::string& fallback, char unsetValue)
+{
+    for (size_t i = 0; i < outputs.size(); ++i)
+    {
+        char value = resolvedOutput(primary, fallback, i);
+        if (value == StateMachine::Unset) value = unsetValue;
+        if (value == StateMachine::Unset) continue;
+        out << indentation << identifier(outputs[i]->name) << " <= 1'b" << value << ";\n";
+    }
+}
+
+void writeStateMachineHeader(std::ostringstream& out, const std::string& name, const std::vector<Port>& ports)
+{
+    out << "module " << name << " (\n";
+    std::string separator;
+    for (const Port& port : ports)
+    {
+        out << separator << indent << (port.direction == PinType::Input ? "input  wire " : "output reg  ") << identifier(port.name);
+        separator = ",\n";
+    }
+    out << "\n);\n\n";
+}
+
+void writeStateConstants(std::ostringstream& out, const StateMachine& machine, int width)
+{
+    for (size_t i = 0; i < machine.states.size(); ++i)
+        out << indent << "localparam [" << width - 1 << ":0] " << stateConstant(machine.states[i]) << " = " << width << "'d" << i << ";\n";
+    out << indent << "reg [" << width - 1 << ":0] state;\n\n";
+}
+
+void writeStateCase(std::ostringstream& out, const StateMachine& machine, int stateIndex,
+                    const std::vector<const Port*>& inputs, const std::vector<const Port*>& outputs)
+{
+    const std::string inner = std::string(indent) + indent + indent + indent;
+    const std::string body = inner + indent;
+    const FsmState& state = machine.states[stateIndex];
+    out << inner << stateConstant(state) << ": begin\n";
+
+    std::string branch = "if";
+    for (const FsmTransition& transition : machine.transitions)
+    {
+        if (transition.from != stateIndex) continue;
+        const FsmState& target = machine.states[transition.to];
+        out << body << branch << " (" << conditionExpression(transition.condition, inputs) << ") begin\n";
+        out << body << indent << "state <= " << stateConstant(target) << ";\n";
+        writeOutputAssignments(out, body + indent, outputs, transition.outputs, target.outputs, StateMachine::Unset);
+        out << body << "end\n";
+        branch = "else if";
+    }
+
+    const int fallbackIndex = state.noMatch == NoMatchRule::GoToDefault ? machine.effectiveDefaultState() : stateIndex;
+    const FsmState& fallback = machine.states[fallbackIndex < 0 ? stateIndex : fallbackIndex];
+    const bool hasTransitions = branch != "if";
+    const std::string fallbackIndent = hasTransitions ? body + indent : body;
+    if (hasTransitions) out << body << "else begin\n";
+    out << fallbackIndent << "state <= " << stateConstant(fallback) << ";\n";
+    writeOutputAssignments(out, fallbackIndent, outputs, fallback.outputs, "", StateMachine::Unset);
+    if (hasTransitions) out << body << "end\n";
+    out << inner << "end\n";
+}
+
+std::string generateStateMachine(const Definition& module, std::vector<std::string>& warnings)
+{
+    const std::string name = moduleName(module.name);
+    const StateMachine& machine = module.machine;
+    const std::vector<const Port*> inputs = portsWhere(module.ports, PinType::Input, false);
+    const std::vector<const Port*> outputs = portsWhere(module.ports, PinType::Output, true);
+
+    std::ostringstream out;
+    writeStateMachineHeader(out, name, module.ports);
+    if (machine.states.empty())
+    {
+        warnings.push_back(name + ": state machine has no states");
+        for (const Port* output : outputs) out << indent << "initial " << identifier(output->name) << " = 1'b0;\n";
+        out << "\nendmodule\n\n";
+        return out.str();
+    }
+
+    const int width = stateBitWidth(machine.states.size());
+    const FsmState& start = machine.states[std::max(machine.startState, 0)];
+    writeStateConstants(out, machine, width);
+
+    out << indent << "initial begin\n" << indent << indent << "state = " << stateConstant(start) << ";\n";
+    for (size_t i = 0; i < outputs.size(); ++i)
+        out << indent << indent << identifier(outputs[i]->name) << " = 1'b"
+            << (i < start.outputs.size() && start.outputs[i] != StateMachine::Unset ? start.outputs[i] : StateMachine::Low) << ";\n";
+    out << indent << "end\n\n";
+
+    const std::string twice = std::string(indent) + indent;
+    out << indent << "always @(posedge " << identifier(clockPortName) << ") begin\n";
+    out << twice << "if (" << identifier(resetPortName) << ") begin\n";
+    out << twice << indent << "state <= " << stateConstant(start) << ";\n";
+    writeOutputAssignments(out, twice + indent, outputs, start.outputs, "", StateMachine::Low);
+    out << twice << "end\n" << twice << "else begin\n";
+    out << twice << indent << "case (state)\n";
+    for (int i = 0; i < static_cast<int>(machine.states.size()); ++i)
+        writeStateCase(out, machine, i, inputs, outputs);
+    out << twice << indent << indent << "default: state <= " << stateConstant(start) << ";\n";
+    out << twice << indent << "endcase\n" << twice << "end\n" << indent << "end\n\nendmodule\n\n";
+    return out.str();
+}
+
 VerilogResult generateVerilog(const Project& project)
 {
     VerilogResult result;
@@ -246,8 +388,10 @@ VerilogResult generateVerilog(const Project& project)
     collectUsedModules(project.instances, modules);
 
     for (const Definition* module : modules)
-        result.code += generateCircuit({ moduleName(module->name), module->instances, module->wires, module->ports, false },
-                                       result.warnings);
+        result.code += module->isStateMachine
+                           ? generateStateMachine(*module, result.warnings)
+                           : generateCircuit({ moduleName(module->name), module->instances, module->wires, module->ports, false },
+                                             result.warnings);
     result.code += generateCircuit({ moduleName(project.name), project.instances, project.wires, project.ports, true },
                                    result.warnings);
     return result;

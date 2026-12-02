@@ -35,8 +35,13 @@ struct Port
 enum class DocumentKind
 {
     Project,
-    Module
+    Module,
+    StateMachine
 };
+
+inline const std::string clockPortName = "clk";
+inline const std::string resetPortName = "reset";
+bool isControlPortName(const std::string& portName);
 
 namespace BoardLayout
 {
@@ -47,6 +52,7 @@ constexpr double PortMargin = 4 * Grid;
 constexpr double PortClearance = 2 * Grid;
 constexpr double ProjectWidth = 1920.0;
 constexpr double ModuleWidth = 960.0;
+constexpr double StateMachineMinimumHeight = 480.0;
 constexpr double MinimumInnerWidth = 12 * Grid;
 constexpr int ProjectPortCount = 16;
 constexpr int MinimumPortCount = 1;

@@ -41,10 +41,22 @@ Project Project::makeModule(const std::string& name, int inputCount, int outputC
     return module;
 }
 
+Project Project::makeStateMachine(const std::string& name, int inputCount, int outputCount)
+{
+    Project machine = makeModule(name, inputCount, outputCount);
+    machine.kind = DocumentKind::StateMachine;
+    machine.ports.insert(machine.ports.begin(), { resetPortName, PinType::Input, {} });
+    machine.ports.insert(machine.ports.begin(), { clockPortName, PinType::Input, {} });
+    ::layoutPorts(machine.ports, machine.boardWidth, false);
+    machine.storedHeight = std::max(autoBoardHeight(machine.ports), BoardLayout::StateMachineMinimumHeight);
+    return machine;
+}
+
 Project Project::fromDefinition(const Definition& module, const Project& parent)
 {
     Project editable;
-    editable.kind = DocumentKind::Module;
+    editable.kind = module.isStateMachine ? DocumentKind::StateMachine : DocumentKind::Module;
+    editable.machine = module.machine;
     editable.name = module.name;
     editable.boardWidth = module.boardWidth > 0.0 ? module.boardWidth : BoardLayout::ModuleWidth;
     editable.libraryPaths = parent.libraryPaths;
@@ -68,6 +80,7 @@ double Project::boardHeight() const
 
 double Project::minimumBoardHeight() const
 {
+    if (isStateMachine()) return 2 * BoardLayout::PortMargin;
     return std::max(2 * BoardLayout::PortMargin, lowestPortY(ports) + BoardLayout::PortClearance);
 }
 
@@ -91,34 +104,61 @@ void Project::setDefaultPorts(int inputCount, int outputCount)
     ::layoutPorts(ports, boardWidth, false);
 }
 
+bool Project::isModuleLike() const
+{
+    return kind != DocumentKind::Project;
+}
+
+bool Project::isStateMachine() const
+{
+    return kind == DocumentKind::StateMachine;
+}
+
+int Project::dataInputCount() const
+{
+    return static_cast<int>(std::count_if(ports.begin(), ports.end(), [](const Port& port) {
+        return port.direction == PinType::Input && !isControlPortName(port.name);
+    }));
+}
+
+void Project::syncMachineSignals()
+{
+    if (isStateMachine()) machine.resizeSignals(dataInputCount(), portCount(PinType::Output));
+}
+
 bool Project::addPort(PinType direction)
 {
-    if (kind != DocumentKind::Module) return false;
+    if (!isModuleLike()) return false;
     int index = portCount(direction);
     while (hasPortNamed(defaultPortName(direction, index))) ++index;
     ports.push_back({ defaultPortName(direction, index), direction, {} });
     layoutPorts();
     storedHeight = std::max(storedHeight, minimumBoardHeight());
+    syncMachineSignals();
     return true;
 }
 
 bool Project::removePort(PinType direction)
 {
-    if (kind != DocumentKind::Module || portCount(direction) <= BoardLayout::MinimumPortCount) return false;
+    if (!isModuleLike()) return false;
+    const int removable = direction == PinType::Input ? dataInputCount() : portCount(direction);
+    if (removable <= BoardLayout::MinimumPortCount) return false;
     for (auto port = ports.rbegin(); port != ports.rend(); ++port)
-        if (port->direction == direction)
+        if (port->direction == direction && !isControlPortName(port->name))
         {
             ports.erase(std::next(port).base());
             break;
         }
     layoutPorts();
+    syncMachineSignals();
     return true;
 }
 
 bool Project::renamePort(int portIndex, const std::string& newName)
 {
-    if (kind != DocumentKind::Module || newName.empty()) return false;
+    if (!isModuleLike() || newName.empty()) return false;
     if (portIndex < 0 || portIndex >= static_cast<int>(ports.size())) return false;
+    if (isStateMachine() && (isControlPortName(ports[portIndex].name) || isControlPortName(newName))) return false;
     if (ports[portIndex].name == newName) return true;
     if (hasPortNamed(newName)) return false;
     ports[portIndex].name = newName;
@@ -139,6 +179,8 @@ Definition Project::toModuleDefinition() const
 {
     Definition module = Definition::makeModule(name, boardWidth, ports, instances, wires);
     module.boardHeight = boardHeight();
+    module.isStateMachine = isStateMachine();
+    module.machine = machine;
     return module;
 }
 
@@ -152,7 +194,65 @@ void Project::storeModule(const Definition& module)
 void Project::mergeModulesFrom(const Project& other)
 {
     for (const Definition* module : other.modules())
-        if (!(kind == DocumentKind::Module && module->name == name)) storeModule(*module);
+        if (!(isModuleLike() && module->name == name)) storeModule(*module);
+}
+
+bool Project::isModuleNameTaken(const std::string& moduleName) const
+{
+    if (isModuleLike() && moduleName == name) return true;
+    return findDefinition(modulesLibraryName + ":" + moduleName) != nullptr;
+}
+
+std::string Project::uniqueModuleName(const std::string& baseName) const
+{
+    for (int suffix = 2;; ++suffix)
+    {
+        const std::string candidate = baseName + "_" + std::to_string(suffix);
+        if (!isModuleNameTaken(candidate)) return candidate;
+    }
+}
+
+bool Project::renameModule(const std::string& oldName, const std::string& newName)
+{
+    auto modulesLibrary = libraries.find(modulesLibraryName);
+    if (newName.empty() || modulesLibrary == libraries.end() || isModuleNameTaken(newName)) return false;
+    auto& definitions = modulesLibrary->second.getDefinitions();
+    auto found = definitions.find(oldName);
+    if (found == definitions.end()) return false;
+
+    Definition renamed = found->second;
+    definitions.erase(found);
+    renamed.name = newName;
+    renamed.symbol.shape = newName;
+    modulesLibrary->second.add(renamed);
+
+    const std::string oldId = modulesLibraryName + ":" + oldName;
+    const std::string newId = modulesLibraryName + ":" + newName;
+    auto retarget = [&](std::vector<Instance>& targets) {
+        for (Instance& instance : targets)
+            if (instance.definitionId == oldId) instance.definitionId = newId;
+    };
+    retarget(instances);
+    for (auto& [libraryName, library] : libraries)
+        for (auto& [definitionName, definition] : library.getDefinitions())
+            retarget(definition.instances);
+    resolveDefinitions();
+    return true;
+}
+
+bool Project::createVariant(int instanceIndex, const std::string& variantName)
+{
+    if (instanceIndex < 0 || instanceIndex >= static_cast<int>(instances.size())) return false;
+    const Definition* original = instances[instanceIndex].definition;
+    if (!original || !original->isModule() || variantName.empty() || isModuleNameTaken(variantName)) return false;
+
+    Definition variant = *original;
+    variant.name = variantName;
+    variant.symbol.shape = variantName;
+    storeModule(variant);
+    instances[instanceIndex].definitionId = modulesLibraryName + ":" + variantName;
+    resolveDefinitions();
+    return true;
 }
 
 std::vector<const Definition*> Project::modules() const

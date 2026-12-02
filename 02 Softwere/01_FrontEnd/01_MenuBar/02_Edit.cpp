@@ -23,6 +23,8 @@ struct Snapshot
     std::vector<Port> ports;
     double boardWidth;
     double storedHeight;
+    std::map<std::string, Library> libraries;
+    StateMachine machine;
 };
 
 struct ClipboardGate
@@ -58,6 +60,7 @@ struct EditActions
 struct SharedEditState
 {
     Clipboard clipboard;
+    StateMachine machineClipboard;
     EditActions actions;
 };
 
@@ -86,18 +89,20 @@ bool hasSelection(const EditState& state)
 
 void updateActionStates(EditState& state)
 {
-    const bool selected = hasSelection(state);
+    const bool isMachine = state.project.isStateMachine();
+    const bool selected = isMachine ? state.canvas->hasMachineSelection() : hasSelection(state);
+    const bool canPaste = isMachine ? !state.shared.machineClipboard.states.empty() : !state.shared.clipboard.empty();
     state.shared.actions.undo->setEnabled(!state.undoStack.empty());
     state.shared.actions.redo->setEnabled(!state.redoStack.empty());
     state.shared.actions.cut->setEnabled(selected);
     state.shared.actions.copy->setEnabled(selected);
     state.shared.actions.remove->setEnabled(selected);
-    state.shared.actions.paste->setEnabled(!state.shared.clipboard.empty());
+    state.shared.actions.paste->setEnabled(canPaste);
 }
 
 Snapshot takeSnapshot(const Project& project)
 {
-    return { project.instances, project.wires, project.ports, project.boardWidth, project.storedHeight };
+    return { project.instances, project.wires, project.ports, project.boardWidth, project.storedHeight, project.libraries, project.machine };
 }
 
 void restoreSnapshot(EditState& state, const Snapshot& snapshot)
@@ -107,7 +112,11 @@ void restoreSnapshot(EditState& state, const Snapshot& snapshot)
     state.project.ports = snapshot.ports;
     state.project.boardWidth = snapshot.boardWidth;
     state.project.storedHeight = snapshot.storedHeight;
+    state.project.libraries = snapshot.libraries;
+    state.project.machine = snapshot.machine;
+    state.project.resolveDefinitions();
     state.canvas->rebuild();
+    state.canvas->notifyModulesChanged();
 }
 
 void recordChange(EditState& state)
@@ -187,6 +196,12 @@ PastedItems addClipboardItems(EditState& state, const Clipboard& clipboard, cons
 
 void copySelection(EditState& state)
 {
+    if (state.project.isStateMachine())
+    {
+        state.shared.machineClipboard = state.canvas->copyMachineSelection();
+        updateActionStates(state);
+        return;
+    }
     state.shared.clipboard = copyItems(state.project, state.canvas->selectedGateIndices(), state.canvas->selectedWireIndices());
     updateActionStates(state);
 }
@@ -194,6 +209,7 @@ void copySelection(EditState& state)
 void deleteSelection(EditState& state)
 {
     state.canvas->cancelCurrentAction();
+    if (state.canvas->deleteSelectedMachineItems()) return;
     if (state.canvas->selectedGateIndices().empty() && state.canvas->selectedWireIndices().empty()) return;
     recordChange(state);
     state.canvas->deleteSelection();
@@ -208,6 +224,12 @@ void cutSelection(EditState& state)
 void paste(EditState& state)
 {
     state.canvas->cancelCurrentAction();
+    if (state.project.isStateMachine())
+    {
+        state.canvas->pasteMachine(state.shared.machineClipboard);
+        updateActionStates(state);
+        return;
+    }
     if (state.shared.clipboard.empty()) return;
     recordChange(state);
     const PastedItems pasted = addClipboardItems(state, state.shared.clipboard, QPointF(0, 0));

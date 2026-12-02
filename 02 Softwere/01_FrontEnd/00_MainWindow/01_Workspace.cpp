@@ -147,6 +147,7 @@ Canvas* Workspace::createCanvas(Project& project)
     auto* canvas = new Canvas(project);
     canvas->onModuleOpenRequested([this](int instanceIndex) { enterModule(instanceIndex); });
     canvas->onLeaveRequested([this]() { leaveModule(); });
+    canvas->onModulesChanged([this]() { notifyCurrentChanged(); });
     for (const CanvasCallback& callback : canvasCreatedCallbacks)
         callback(canvas);
     return canvas;

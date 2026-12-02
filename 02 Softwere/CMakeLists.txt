@@ -32,6 +32,12 @@ set(PROJECT_SOURCES
     01_FrontEnd/02_Canvas/02_WireItem.cpp
     01_FrontEnd/02_Canvas/03_PortItem.h
     01_FrontEnd/02_Canvas/03_PortItem.cpp
+    01_FrontEnd/02_Canvas/04_StateItem.h
+    01_FrontEnd/02_Canvas/04_StateItem.cpp
+    01_FrontEnd/02_Canvas/05_TransitionItem.h
+    01_FrontEnd/02_Canvas/05_TransitionItem.cpp
+    01_FrontEnd/02_Canvas/06_StateDialogs.h
+    01_FrontEnd/02_Canvas/06_StateDialogs.cpp
     01_FrontEnd/03_ComponentBar/00_ComponentBar.h
     01_FrontEnd/03_ComponentBar/00_ComponentBar.cpp
     02_BackEnd/01_VerilogProcessing/00_Pipeline.h
@@ -55,6 +61,8 @@ set(PROJECT_SOURCES
     02_BackEnd/00_ClassStructures/05_Support.cpp
     02_BackEnd/00_ClassStructures/06_Node.h
     02_BackEnd/00_ClassStructures/06_Node.cpp
+    02_BackEnd/00_ClassStructures/07_StateMachine.h
+    02_BackEnd/00_ClassStructures/07_StateMachine.cpp
     02_BackEnd/04_JSONStructure/json.hpp
     02_BackEnd/04_JSONStructure/00_JsonConvert.h
     02_BackEnd/04_JSONStructure/00_JsonConvert.cpp
