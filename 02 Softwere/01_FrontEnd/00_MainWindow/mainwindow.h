@@ -3,6 +3,7 @@
 
 #include <QMainWindow>
 #include "02_BackEnd/00_ClassStructures/00_Project.h"
+#include "02_BackEnd/01_VerilogProcessing/00_Pipeline.h"
 
 class Canvas;
 
@@ -17,6 +18,7 @@ public:
 private:
     Project project;
     Canvas* canvas;
+    Pipeline pipeline;
 };
 
 #endif // MAINWINDOW_H

@@ -15,7 +15,23 @@ public:
     int type() const override { return Type; }
 };
 
-class GateItem : public QGraphicsRectItem
+class GateSymbolItem : public QGraphicsRectItem
+{
+public:
+    enum { Type = UserType + 5 };
+    enum class PinStyle { Connectable, PreviewOnly };
+
+    GateSymbolItem(const Definition& definition, PinStyle pinStyle);
+    int type() const override { return Type; }
+
+    void paint(QPainter* painter, const QStyleOptionGraphicsItem* option, QWidget* widget) override;
+
+private:
+    void addLabel(const Definition& definition);
+    void addPins(const Definition& definition, PinStyle pinStyle);
+};
+
+class GateItem : public GateSymbolItem
 {
 public:
     enum { Type = UserType + 1 };
@@ -25,8 +41,6 @@ public:
 
     int index() const { return instanceIndex; }
     void setIndex(int newIndex) { instanceIndex = newIndex; }
-
-    void paint(QPainter* painter, const QStyleOptionGraphicsItem* option, QWidget* widget) override;
 
 protected:
     QVariant itemChange(GraphicsItemChange change, const QVariant& value) override;

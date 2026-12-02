@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string>
+#include <vector>
 
 struct Point
 {
@@ -30,6 +31,29 @@ struct Port
     PinType direction = PinType::Input;
     Point position;
 };
+
+enum class DocumentKind
+{
+    Project,
+    Module
+};
+
+namespace BoardLayout
+{
+constexpr double Grid = 20.0;
+constexpr double PortZone = 6 * Grid;
+constexpr double PortSpacing = 2 * Grid;
+constexpr double PortMargin = 4 * Grid;
+constexpr double ProjectWidth = 1920.0;
+constexpr double ModuleWidth = 960.0;
+constexpr double MinimumInnerWidth = 12 * Grid;
+constexpr int ProjectPortCount = 16;
+constexpr int MinimumPortCount = 1;
+}
+
+void layoutPorts(std::vector<Port>& ports, double boardWidth, bool keepHeights);
+double autoBoardHeight(const std::vector<Port>& ports);
+double lowestPortY(const std::vector<Port>& ports);
 
 struct Symbol
 {

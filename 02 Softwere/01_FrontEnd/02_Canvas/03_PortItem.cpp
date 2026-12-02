@@ -1,72 +1,30 @@
-#include "03_PortItem.h"
-#include "00_Canvas.h"
-#include "01_GateItem.h"
-#include <QFont>
-#include <QGraphicsScene>
-#include <QPen>
-#include <QtMath>
-#include <algorithm>
-#include <cmath>
-#include "02_BackEnd/00_ClassStructures/00_Project.h"
+#pragma once
 
-PortItem::PortItem(int portIndex, const QString& name, Direction direction, Project& project)
-    : QGraphicsRectItem(0, 0, Board::PortZone, Board::PortHeight)
-    , portIndex(portIndex)
-    , direction(direction)
-    , project(project)
-    , pin(new PinItem(this))
+#include <QGraphicsRectItem>
+#include <QString>
+
+class PinItem;
+class Project;
+
+class PortItem : public QGraphicsRectItem
 {
-    setPen(Qt::NoPen);
-    setBrush(Qt::NoBrush);
-    setFlag(ItemSendsGeometryChanges);
-    setZValue(1);
+public:
+    enum { Type = UserType + 4 };
+    enum class Direction { Input, Output };
 
-    const bool isInput = direction == Direction::Input;
+    PortItem(int portIndex, const QString& name, Direction direction, Project& project);
+    int type() const override { return Type; }
+    PinItem* pinItem() const { return pin; }
 
-    auto* label = new QGraphicsSimpleTextItem(name, this);
-    QFont font = label->font();
-    font.setPixelSize(Board::TextSize);
-    label->setFont(font);
-    label->setBrush(QColor(38, 70, 30));
-    const QRectF textBox = label->boundingRect();
-    const double textY = (rect().height() - textBox.height()) / 2;
-    label->setPos(isInput ? rect().width() - 20 - textBox.width() : 20, textY);
+protected:
+    QVariant itemChange(GraphicsItemChange change, const QVariant& value) override;
 
-    pin->setToolTip(name);
-    pin->setPos(isInput ? rect().width() : 0, rect().height() / 2);
-}
+private:
+    double edgeX() const;
+    void syncToProject();
 
-void PortItem::syncToProject()
-{
-    const QPointF pinPosition = pin->scenePos();
-    project.ports[portIndex].position = { pinPosition.x(), pinPosition.y() };
-}
-
-double PortItem::edgeX() const
-{
-    return direction == Direction::Input ? 0.0 : Board::Width - Board::PortZone;
-}
-
-QVariant PortItem::itemChange(GraphicsItemChange change, const QVariant& value)
-{
-    if (change == ItemPositionChange)
-    {
-        const double half = Board::PortHeight / 2;
-        double dotY = qRound((value.toPointF().y() + half) / Board::Grid) * Board::Grid;
-        dotY = std::clamp(dotY, Board::Grid * 2, Board::Height - Board::Grid * 2);
-        const QPointF target(edgeX(), dotY - half);
-
-        if (scene())
-            for (QGraphicsItem* item : scene()->items())
-                if (auto* other = qgraphicsitem_cast<PortItem*>(item))
-                    if (other != this && other->direction == direction
-                        && std::abs(other->pos().y() - target.y()) < Board::PortHeight)
-                        return pos();
-
-        return target;
-    }
-    if (change == ItemPositionHasChanged)
-        syncToProject();
-
-    return QGraphicsRectItem::itemChange(change, value);
-}
+    int portIndex;
+    Direction direction;
+    Project& project;
+    PinItem* pin;
+};

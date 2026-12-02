@@ -14,6 +14,7 @@ public:
 
     PortItem(int portIndex, const QString& name, Direction direction, Project& project);
     int type() const override { return Type; }
+    PinItem* pinItem() const { return pin; }
 
 protected:
     QVariant itemChange(GraphicsItemChange change, const QVariant& value) override;

@@ -6,36 +6,76 @@
 
 namespace
 {
-    std::string resolveLibraryPath(const Project& project, const std::string& libraryPath)
-    {
-        const std::filesystem::path path(libraryPath);
-        if (path.is_absolute() || project.filePath.empty()) return libraryPath;
-        return (std::filesystem::path(project.filePath).parent_path() / path).string();
-    }
+std::string resolveLibraryPath(const Project& project, const std::string& libraryPath)
+{
+    const std::filesystem::path path(libraryPath);
+    if (path.is_absolute() || project.filePath.empty()) return libraryPath;
+    return (std::filesystem::path(project.filePath).parent_path() / path).string();
+}
 
-    void rememberLibraryPath(Project& project, const std::string& libraryPath)
-    {
-        auto& paths = project.libraryPaths;
-        if (std::find(paths.begin(), paths.end(), libraryPath) == paths.end())
-            paths.push_back(libraryPath);
-    }
+void rememberLibraryPath(Project& project, const std::string& libraryPath)
+{
+    auto& paths = project.libraryPaths;
+    if (std::find(paths.begin(), paths.end(), libraryPath) == paths.end())
+        paths.push_back(libraryPath);
+}
 
-    Json projectToJson(const Project& project)
-    {
-        return { {"name", project.name},
-                 {"libraries", project.libraryPaths},
-                 {"instances", toJsonArray(project.instances)},
-                 {"wires", toJsonArray(project.wires)} };
-    }
+const std::string moduleKindText = "module";
+const std::string projectKindText = "project";
 
-    void fillProjectFromJson(Project& project, const Json& json)
-    {
-        project.name = json.value("name", "Untitled");
-        for (const std::string& libraryPath : json.value("libraries", std::vector<std::string>{}))
-            importLibrary(project, libraryPath);
-        project.instances = fromJsonArray<Instance>(json.value("instances", Json::array()), instanceFromJson);
-        project.wires = fromJsonArray<Wire>(json.value("wires", Json::array()), wireFromJson);
-    }
+void fillPortsFromJson(Project& project, const Json& json)
+{
+    if (!json.contains("ports")) return;
+    project.ports = fromJsonArray<Port>(json.at("ports"), portFromJson);
+}
+
+void fillModulesFromJson(Project& project, const Json& json)
+{
+    for (const Json& module : json.value("modules", Json::array()))
+        project.storeModule(definitionFromJson(module));
+}
+
+void fillProjectFromJson(Project& project, const Json& json)
+{
+    project.name = json.value("name", "Untitled");
+    project.kind = json.value("kind", projectKindText) == moduleKindText ? DocumentKind::Module : DocumentKind::Project;
+    project.boardWidth = json.value("width", project.kind == DocumentKind::Module ? BoardLayout::ModuleWidth
+                                                                                  : BoardLayout::ProjectWidth);
+    fillPortsFromJson(project, json);
+    project.moduleHeight = json.value("height", 0.0);
+    fillModulesFromJson(project, json);
+    for (const std::string& libraryPath : json.value("libraries", std::vector<std::string>{}))
+        importLibrary(project, libraryPath);
+    project.instances = fromJsonArray<Instance>(json.value("instances", Json::array()), instanceFromJson);
+    project.wires = fromJsonArray<Wire>(json.value("wires", Json::array()), wireFromJson);
+    project.layoutPorts();
+}
+
+Json modulesToJson(const Project& project)
+{
+    Json modules = Json::array();
+    for (const Definition* module : project.modules())
+        modules.push_back(toJson(*module));
+    return modules;
+}
+}
+
+Json projectToJson(const Project& project)
+{
+    return { {"name", project.name},
+            {"kind", project.kind == DocumentKind::Module ? moduleKindText : projectKindText},
+            {"width", project.boardWidth},
+            {"height", project.boardHeight()},
+            {"ports", toJsonArray(project.ports)},
+            {"modules", modulesToJson(project)},
+            {"libraries", project.libraryPaths},
+            {"instances", toJsonArray(project.instances)},
+            {"wires", toJsonArray(project.wires)} };
+}
+
+void resetProject(Project& project)
+{
+    project = Project();
 }
 
 bool saveProject(Project& project, const std::string& path)
@@ -63,6 +103,18 @@ bool loadProject(Project& project, const std::string& path)
 
     project = std::move(loaded);
     project.resolveDefinitions();
+    project.syncInstanceCounters();
+    return true;
+}
+
+bool importModule(Project& project, const std::string& modulePath)
+{
+    Project module;
+    if (!loadProject(module, modulePath) || module.kind != DocumentKind::Module) return false;
+    if (project.kind == DocumentKind::Module && module.name == project.name) return false;
+
+    project.mergeModulesFrom(module);
+    project.storeModule(module.toModuleDefinition());
     return true;
 }
 

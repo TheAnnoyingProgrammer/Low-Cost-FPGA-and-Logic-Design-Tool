@@ -6,7 +6,9 @@
 #include <QMenuBar>
 #include <algorithm>
 #include <functional>
+#include <map>
 #include <memory>
+#include "01_FrontEnd/00_MainWindow/01_Workspace.h"
 #include "01_FrontEnd/02_Canvas/00_Canvas.h"
 #include "02_BackEnd/00_ClassStructures/00_Project.h"
 
@@ -18,6 +20,9 @@ struct Snapshot
 {
     std::vector<Instance> instances;
     std::vector<Wire> wires;
+    std::vector<Port> ports;
+    double boardWidth;
+    double moduleHeight;
 };
 
 struct ClipboardGate
@@ -50,14 +55,28 @@ struct EditActions
     QAction* remove = nullptr;
 };
 
+struct SharedEditState
+{
+    Clipboard clipboard;
+    EditActions actions;
+};
+
 struct EditState
 {
     Project& project;
     Canvas* canvas;
+    SharedEditState& shared;
     std::vector<Snapshot> undoStack;
     std::vector<Snapshot> redoStack;
-    Clipboard clipboard;
-    EditActions actions;
+};
+
+struct EditorStates
+{
+    Workspace& workspace;
+    SharedEditState shared;
+    std::map<Canvas*, std::shared_ptr<EditState>> states;
+
+    EditState& current() { return *states.at(workspace.currentCanvas()); }
 };
 
 bool hasSelection(const EditState& state)
@@ -68,23 +87,26 @@ bool hasSelection(const EditState& state)
 void updateActionStates(EditState& state)
 {
     const bool selected = hasSelection(state);
-    state.actions.undo->setEnabled(!state.undoStack.empty());
-    state.actions.redo->setEnabled(!state.redoStack.empty());
-    state.actions.cut->setEnabled(selected);
-    state.actions.copy->setEnabled(selected);
-    state.actions.remove->setEnabled(selected);
-    state.actions.paste->setEnabled(!state.clipboard.empty());
+    state.shared.actions.undo->setEnabled(!state.undoStack.empty());
+    state.shared.actions.redo->setEnabled(!state.redoStack.empty());
+    state.shared.actions.cut->setEnabled(selected);
+    state.shared.actions.copy->setEnabled(selected);
+    state.shared.actions.remove->setEnabled(selected);
+    state.shared.actions.paste->setEnabled(!state.shared.clipboard.empty());
 }
 
 Snapshot takeSnapshot(const Project& project)
 {
-    return { project.instances, project.wires };
+    return { project.instances, project.wires, project.ports, project.boardWidth, project.moduleHeight };
 }
 
 void restoreSnapshot(EditState& state, const Snapshot& snapshot)
 {
     state.project.instances = snapshot.instances;
     state.project.wires = snapshot.wires;
+    state.project.ports = snapshot.ports;
+    state.project.boardWidth = snapshot.boardWidth;
+    state.project.moduleHeight = snapshot.moduleHeight;
     state.canvas->rebuild();
 }
 
@@ -165,7 +187,7 @@ PastedItems addClipboardItems(EditState& state, const Clipboard& clipboard, cons
 
 void copySelection(EditState& state)
 {
-    state.clipboard = copyItems(state.project, state.canvas->selectedGateIndices(), state.canvas->selectedWireIndices());
+    state.shared.clipboard = copyItems(state.project, state.canvas->selectedGateIndices(), state.canvas->selectedWireIndices());
     updateActionStates(state);
 }
 
@@ -186,11 +208,11 @@ void cutSelection(EditState& state)
 void paste(EditState& state)
 {
     state.canvas->cancelCurrentAction();
-    if (state.clipboard.empty()) return;
+    if (state.shared.clipboard.empty()) return;
     recordChange(state);
-    const PastedItems pasted = addClipboardItems(state, state.clipboard, QPointF(0, 0));
+    const PastedItems pasted = addClipboardItems(state, state.shared.clipboard, QPointF(0, 0));
     state.canvas->selectItems(pasted.gateIndices, pasted.wireIndices);
-    state.canvas->carrySelection(clipboardCenter(state.clipboard));
+    state.canvas->carrySelection(clipboardCenter(state.shared.clipboard));
 }
 
 int duplicateGate(EditState& state, int gateIndex)
@@ -200,6 +222,13 @@ int duplicateGate(EditState& state, int gateIndex)
     return pasted.gateIndices.front();
 }
 
+void clearHistory(EditState& state)
+{
+    state.undoStack.clear();
+    state.redoStack.clear();
+    updateActionStates(state);
+}
+
 QAction* addEditAction(QMenu* menu, const QString& text, const QKeySequence& shortcut, std::function<void()> handler)
 {
     QAction* action = menu->addAction(text);
@@ -207,27 +236,47 @@ QAction* addEditAction(QMenu* menu, const QString& text, const QKeySequence& sho
     QObject::connect(action, &QAction::triggered, menu, std::move(handler));
     return action;
 }
-}
 
-void buildEditMenu(QMenuBar* menuBar, Project& project, Canvas* canvas)
+void registerCanvas(EditorStates& editor, Canvas* canvas, QMenu* menu)
 {
-    auto state = std::make_shared<EditState>(EditState{ project, canvas, {}, {}, {} });
-    QMenu* menu = menuBar->addMenu("Edit");
-
-    state->actions.undo = addEditAction(menu, "Undo", QKeySequence("Ctrl+Z"), [state]() { undo(*state); });
-    state->actions.redo = addEditAction(menu, "Redo", QKeySequence("Ctrl+Shift+Z"), [state]() { redo(*state); });
-    menu->addSeparator();
-    state->actions.cut = addEditAction(menu, "Cut", QKeySequence("Ctrl+X"), [state]() { cutSelection(*state); });
-    state->actions.copy = addEditAction(menu, "Copy", QKeySequence("Ctrl+C"), [state]() { copySelection(*state); });
-    state->actions.paste = addEditAction(menu, "Paste", QKeySequence("Ctrl+V"), [state]() { paste(*state); });
-    state->actions.remove = addEditAction(menu, "Delete", QKeySequence(Qt::Key_Delete), [state]() { deleteSelection(*state); });
-    updateActionStates(*state);
-    QObject::connect(canvas->scene(), &QGraphicsScene::selectionChanged, menu, [state]() { updateActionStates(*state); },
-                     Qt::QueuedConnection);
+    auto state = std::make_shared<EditState>(EditState{ canvas->editedProject(), canvas, editor.shared, {}, {} });
+    editor.states[canvas] = state;
 
     canvas->setEditActions(menu->actions());
     canvas->onBeforeChange([state]() { recordChange(*state); });
     canvas->onChangeCancelled([state]() { discardChange(*state); });
     canvas->onDeleteRequested([state]() { deleteSelection(*state); });
+    canvas->onProjectReplaced([state]() { clearHistory(*state); });
     canvas->onDuplicateRequested([state](int gateIndex) { return duplicateGate(*state, gateIndex); });
+    QObject::connect(canvas->scene(), &QGraphicsScene::selectionChanged, canvas, [&editor, canvas]() {
+        if (editor.workspace.currentCanvas() == canvas) updateActionStates(editor.current());
+    }, Qt::QueuedConnection);
+}
+
+std::function<void()> onCurrent(const std::shared_ptr<EditorStates>& editor, void (*action)(EditState&))
+{
+    return [editor, action]() { action(editor->current()); };
+}
+}
+
+void buildEditMenu(QMenuBar* menuBar, Workspace& workspace)
+{
+    auto editor = std::make_shared<EditorStates>(EditorStates{ workspace, {}, {} });
+    QMenu* menu = menuBar->addMenu("Edit");
+    EditActions& actions = editor->shared.actions;
+
+    actions.undo = addEditAction(menu, "Undo", QKeySequence("Ctrl+Z"), onCurrent(editor, undo));
+    actions.redo = addEditAction(menu, "Redo", QKeySequence("Ctrl+Shift+Z"), onCurrent(editor, redo));
+    menu->addSeparator();
+    actions.cut = addEditAction(menu, "Cut", QKeySequence("Ctrl+X"), onCurrent(editor, cutSelection));
+    actions.copy = addEditAction(menu, "Copy", QKeySequence("Ctrl+C"), onCurrent(editor, copySelection));
+    actions.paste = addEditAction(menu, "Paste", QKeySequence("Ctrl+V"), onCurrent(editor, paste));
+    actions.remove = addEditAction(menu, "Delete", QKeySequence(Qt::Key_Delete), onCurrent(editor, deleteSelection));
+    menu->addSeparator();
+    addEditAction(menu, "Select All", QKeySequence::SelectAll, [editor]() { editor->current().canvas->selectAll(); });
+
+    workspace.onCanvasCreated([editor, menu](Canvas* canvas) { registerCanvas(*editor, canvas, menu); });
+    workspace.onCanvasDestroyed([editor](Canvas* canvas) { editor->states.erase(canvas); });
+    workspace.onCurrentChanged([editor]() { updateActionStates(editor->current()); });
+    updateActionStates(editor->current());
 }

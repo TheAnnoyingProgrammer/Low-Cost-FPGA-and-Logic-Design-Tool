@@ -11,11 +11,16 @@ const QColor selectedColour(47, 125, 246);
 const double hitWidth = 8.0;
 }
 
+QPen WireItem::wirePen()
+{
+    return QPen(wireColour, 4.0, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin);
+}
+
 WireItem::WireItem(int wireIndex, const QPointF& start, const QPointF& end, Project& project)
     : wireIndex(wireIndex)
     , project(project)
 {
-    setPen(QPen(wireColour, 4.0, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
+    setPen(wirePen());
     setFlag(ItemIsSelectable);
     setZValue(-1);
     setEnds(start, end);

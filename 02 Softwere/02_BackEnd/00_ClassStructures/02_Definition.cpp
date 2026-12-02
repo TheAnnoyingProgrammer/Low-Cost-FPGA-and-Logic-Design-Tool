@@ -1,4 +1,5 @@
 #include "02_Definition.h"
+#include <algorithm>
 
 Definition Definition::makeGate(GateType type, int requestedInputCount)
 {
@@ -16,6 +17,40 @@ Definition Definition::makeCustom(const std::string& name)
     Definition custom;
     custom.name = name;
     return custom;
+}
+
+Definition Definition::makeModule(const std::string& name, double boardWidth, const std::vector<Port>& ports,
+                                  const std::vector<Instance>& instances, const std::vector<Wire>& wires)
+{
+    Definition module = makeCustom(name);
+    module.boardWidth = boardWidth;
+    module.ports = ports;
+    module.instances = instances;
+    module.wires = wires;
+    module.buildModulePins();
+    return module;
+}
+
+void Definition::buildModulePins()
+{
+    std::vector<Port> ordered = ports;
+    std::stable_sort(ordered.begin(), ordered.end(), [](const Port& a, const Port& b) { return a.position.y < b.position.y; });
+
+    int inputIndex = 0;
+    int outputIndex = 0;
+    for (const Port& port : ordered)
+    {
+        const bool isInput = port.direction == PinType::Input;
+        int& index = isInput ? inputIndex : outputIndex;
+        pins.push_back({ port.name, port.direction, { isInput ? 0.0 : moduleWidth, pinSpacing / 2 + pinSpacing * index } });
+        ++index;
+    }
+    symbol = { moduleWidth, pinSpacing * std::max({ inputIndex, outputIndex, 1 }), name };
+}
+
+bool Definition::isModule() const
+{
+    return !gateType.has_value() && !ports.empty();
 }
 
 bool Definition::isBuiltIn() const

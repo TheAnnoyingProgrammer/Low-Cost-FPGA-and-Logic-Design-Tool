@@ -9,27 +9,44 @@
 namespace
 {
 const double pinRadius = 9.0;
+const QColor pinColour(43, 47, 54);
 const QColor fillColour(238, 243, 255);
 const QColor edgeColour(70, 85, 110);
 const QColor selectedColour(47, 125, 246);
 const QColor textColour(35, 50, 77);
+
+void styleAsPin(QGraphicsEllipseItem* dot)
+{
+    dot->setRect(-pinRadius, -pinRadius, 2 * pinRadius, 2 * pinRadius);
+    dot->setBrush(QBrush(pinColour));
+    dot->setPen(Qt::NoPen);
+}
+
+QGraphicsEllipseItem* makePinDot(GateSymbolItem::PinStyle pinStyle, QGraphicsItem* parent)
+{
+    if (pinStyle == GateSymbolItem::PinStyle::Connectable) return new PinItem(parent);
+    auto* dot = new QGraphicsEllipseItem(parent);
+    styleAsPin(dot);
+    return dot;
+}
 }
 
 PinItem::PinItem(QGraphicsItem* parent)
-    : QGraphicsEllipseItem(-pinRadius, -pinRadius, 2 * pinRadius, 2 * pinRadius, parent)
+    : QGraphicsEllipseItem(parent)
 {
-    setBrush(QBrush(QColor(43, 47, 54)));
-    setPen(Qt::NoPen);
+    styleAsPin(this);
 }
 
-GateItem::GateItem(int instanceIndex, const Definition& definition, Project& project)
+GateSymbolItem::GateSymbolItem(const Definition& definition, PinStyle pinStyle)
     : QGraphicsRectItem(0, 0, definition.symbol.width, definition.symbol.height)
-    , instanceIndex(instanceIndex)
-    , project(project)
 {
     setPen(QPen(edgeColour, 2.5));
-    setFlags(ItemIsSelectable | ItemSendsGeometryChanges);
+    addLabel(definition);
+    addPins(definition, pinStyle);
+}
 
+void GateSymbolItem::addLabel(const Definition& definition)
+{
     auto* label = new QGraphicsSimpleTextItem(QString::fromStdString(definition.name), this);
     QFont font = label->font();
     font.setPixelSize(Board::TextSize);
@@ -37,21 +54,32 @@ GateItem::GateItem(int instanceIndex, const Definition& definition, Project& pro
     label->setBrush(textColour);
     const QRectF textBox = label->boundingRect();
     label->setPos((rect().width() - textBox.width()) / 2, (rect().height() - textBox.height()) / 2);
+}
 
+void GateSymbolItem::addPins(const Definition& definition, PinStyle pinStyle)
+{
     for (const Pin& pin : definition.pins)
     {
-        auto* dot = new PinItem(this);
+        QGraphicsEllipseItem* dot = makePinDot(pinStyle, this);
         dot->setToolTip(QString::fromStdString(pin.name));
         dot->setPos(pin.offset.x, pin.offset.y);
     }
 }
 
-void GateItem::paint(QPainter* painter, const QStyleOptionGraphicsItem*, QWidget*)
+void GateSymbolItem::paint(QPainter* painter, const QStyleOptionGraphicsItem*, QWidget*)
 {
     painter->setRenderHint(QPainter::Antialiasing);
     painter->setBrush(fillColour);
     painter->setPen(isSelected() ? QPen(selectedColour, 2.5) : QPen(edgeColour, 1.5));
     painter->drawRoundedRect(rect(), 4, 4);
+}
+
+GateItem::GateItem(int instanceIndex, const Definition& definition, Project& project)
+    : GateSymbolItem(definition, PinStyle::Connectable)
+    , instanceIndex(instanceIndex)
+    , project(project)
+{
+    setFlags(ItemIsSelectable | ItemSendsGeometryChanges);
 }
 
 QVariant GateItem::itemChange(GraphicsItemChange change, const QVariant& value)
@@ -61,5 +89,5 @@ QVariant GateItem::itemChange(GraphicsItemChange change, const QVariant& value)
 
     if (change == ItemPositionHasChanged)
         project.instances[instanceIndex].position = { pos().x(), pos().y() };
-    return QGraphicsRectItem::itemChange(change, value);
+    return GateSymbolItem::itemChange(change, value);
 }

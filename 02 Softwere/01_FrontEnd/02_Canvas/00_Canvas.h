@@ -1,14 +1,19 @@
 #pragma once
 
 #include <QGraphicsView>
+#include <QKeySequence>
 #include <QList>
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
+#include "02_BackEnd/00_ClassStructures/05_Support.h"
 
 class Project;
+struct Wire;
 class GateItem;
 class PinItem;
+class PortItem;
 class WireItem;
 class QGraphicsPathItem;
 class QGraphicsRectItem;
@@ -16,14 +21,9 @@ class QAction;
 
 namespace Board
 {
-constexpr double Width = 1920.0;
-constexpr double Height = 1080.0;
-constexpr double Grid = 20.0;
-constexpr double PortZone = 6 * Grid;
-constexpr double PortHeight = 2 * Grid;
-constexpr double PortSpacing = 2 * Grid;
-constexpr double FirstPortY = 12 * Grid;
-constexpr int PortCount = 16;
+constexpr double Grid = BoardLayout::Grid;
+constexpr double PortZone = BoardLayout::PortZone;
+constexpr double PortHeight = BoardLayout::PortSpacing;
 constexpr double GateMargin = 1 * Grid;
 constexpr double TextSize = 22.0;
 constexpr double PinSnapDistance = 1 * Grid;
@@ -45,21 +45,32 @@ public:
     using ToolChanged = std::function<void(Tool, const std::string&)>;
     using EditCallback = std::function<void()>;
     using DuplicateCallback = std::function<int(int)>;
+    using ModuleCallback = std::function<void(int)>;
 
     explicit Canvas(Project& project, QWidget* parent = nullptr);
 
     void setTool(Tool tool, const std::string& definitionId = {});
     Tool currentTool() const { return tool; }
+    Project& editedProject() const { return project; }
     void onToolChanged(ToolChanged callback);
+
+    void zoomIn();
+    void zoomOut();
+    void resetZoom();
+    void selectAll();
 
     void onBeforeChange(EditCallback callback);
     void onChangeCancelled(EditCallback callback);
     void onDeleteRequested(EditCallback callback);
     void onDuplicateRequested(DuplicateCallback callback);
+    void onProjectReplaced(EditCallback callback);
+    void onModuleOpenRequested(ModuleCallback callback);
+    void onLeaveRequested(EditCallback callback);
     void setEditActions(const QList<QAction*>& actions);
 
     void cancelCurrentAction();
     void rebuild();
+    void projectReplaced();
     std::vector<int> selectedGateIndices() const;
     std::vector<int> selectedWireIndices() const;
     void selectItems(const std::vector<int>& gateIndices, const std::vector<int>& wireIndices);
@@ -68,8 +79,10 @@ public:
     QPointF pastePosition() const;
 
     static QPointF snapToGrid(const QPointF& point);
-    static QPointF constrainGatePosition(const QPointF& position, const QSizeF& size);
-    static QPointF constrainWirePoint(const QPointF& point);
+    static QPointF constrainGatePosition(const QPointF& position, const QSizeF& size, const Project& project);
+    QPointF constrainWirePoint(const QPointF& point) const;
+    double boardWidth() const;
+    double boardHeight() const;
 
 protected:
     void mousePressEvent(QMouseEvent* event) override;
@@ -79,12 +92,35 @@ protected:
     void wheelEvent(QWheelEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
+    void showEvent(QShowEvent* event) override;
     void drawBackground(QPainter* painter, const QRectF& rect) override;
     void drawForeground(QPainter* painter, const QRectF& rect) override;
 
 private:
-    void addPorts();
+    void rebuildPorts();
+    void updateSceneRect();
+    bool openModuleAt(const QPoint& viewPosition);
+    bool canResizeBoard() const;
+    enum class ResizeEdge { None, Right, Bottom, Corner };
+    ResizeEdge resizeEdgeAt(const QPoint& viewPosition) const;
+    static Qt::CursorShape cursorFor(ResizeEdge edge);
+    double contentRightEdge() const;
+    double contentBottomEdge() const;
+    void startBoardResize(ResizeEdge edge);
+    void resizeBoardTo(const QPointF& scenePosition);
+    void resizeWidthTo(double sceneX);
+    void resizeHeightTo(double sceneY);
+    void finishBoardResize();
+    PortItem* movablePortAt(const QPoint& viewPosition) const;
+    void startPortDrag(PortItem* port);
+    void movePortTo(double sceneY);
+    void finishPortDrag();
+    std::optional<PinType> portStripAt(const QPoint& viewPosition) const;
+    void showPortMenu(PinType side, const QPoint& viewPosition);
+    void changePorts(const std::function<bool()>& change);
     void applyZoom();
+    void addZoomShortcuts();
+    void addViewShortcut(const QList<QKeySequence>& shortcuts, std::function<void()> handler);
     void zoomAt(const QPoint& viewPosition, double factor);
     void startPan(const QPoint& viewPosition);
     void panTo(const QPoint& viewPosition);
@@ -113,6 +149,14 @@ private:
         QPointF endOrigin;
     };
 
+    struct ReroutedChain
+    {
+        PinItem* movingPin;
+        PinItem* farPin;
+        QPointF farPoint;
+        std::vector<WireItem*> wires;
+    };
+
     struct CarriedWireEnd
     {
         WireItem* wire;
@@ -136,6 +180,14 @@ private:
     void addWirePoint(const QPointF& point);
     void finishWire();
     std::vector<QPointF> wireRoute(const std::vector<QPointF>& points) const;
+    static constexpr int anyExit = -1;
+    std::vector<QPointF> pinToPinRoute(const QPointF& start, const QPointF& end) const;
+    std::vector<QPointF> routeBetween(const QPointF& start, int startExit, const QPointF& end, int endExit) const;
+    PinItem* pinItemAt(const QPointF& scenePosition) const;
+    int exitDirectionAt(const QPointF& pinPosition) const;
+    std::vector<QRectF> gateRects() const;
+    std::vector<Wire> wiresNotConnectedTo(const QPointF& start, const QPointF& end) const;
+    std::vector<QPointF> pinPositions() const;
     void createWire(const QPointF& start, const QPointF& end);
     void updatePreview(const QPointF& cursor);
     void cancelWire();
@@ -174,7 +226,7 @@ private:
     void buildWireDragEnds();
 
     PinItem* pinAt(const QPoint& viewPosition) const;
-    static QPointF clampWirePoint(const QPointF& point);
+    QPointF clampWirePoint(const QPointF& point) const;
     static QPointF middleOf(const QPointF& start, const QPointF& end);
     static void setWireEnd(WireItem* wire, bool atStart, const QPointF& point);
     bool canStretchAt(const QPointF& point, const WireItem* wire) const;
@@ -183,6 +235,11 @@ private:
     void removeJoints();
 
     void collectCarriedWireEnds();
+    bool isReroutedWire(const WireItem* wire) const;
+    std::vector<WireItem*> wiresEndingAt(const QPointF& point) const;
+    ReroutedChain traceChain(PinItem* movingPin, WireItem* firstWire) const;
+    void collectReroutedChains();
+    void rerouteChains();
     CarriedWireEnd makeCarriedWireEnd(WireItem* wire, bool atStart, const QPointF& movingPoint);
     void drop();
     bool draggedSincePress(const QPoint& viewPosition) const;
@@ -217,6 +274,8 @@ private:
     std::vector<CarriedWire> carriedWires;
     QPointF carryPressScene;
     std::vector<CarriedWireEnd> carriedWireEnds;
+    std::vector<ReroutedChain> reroutedChains;
+    std::vector<Wire> wiresBeforeCarry;
     bool dragCarry = false;
     QPoint carryPressPoint;
     bool carriedEndsReady = false;
@@ -229,6 +288,12 @@ private:
     EditCallback changeCancelled;
     EditCallback deleteRequested;
     DuplicateCallback duplicateRequested;
+    EditCallback projectReplacedCallback;
+    ModuleCallback moduleOpenRequested;
+    EditCallback leaveRequested;
+    ResizeEdge activeResize = ResizeEdge::None;
+    PortItem* draggedPort = nullptr;
+    bool viewCentered = false;
     QList<QAction*> editActions;
     bool contextMenuActive = false;
     QPointF contextScenePosition;
@@ -237,6 +302,8 @@ private:
     QPointF wireDragStart;
     std::vector<DraggedWireEnd> draggedWireEnds;
     std::vector<WireItem*> joints;
+    std::vector<PortItem*> portItems;
+    std::vector<DraggedWireEnd> resizedWireEnds;
 
     std::string placeDefinitionId;
     QGraphicsRectItem* ghost = nullptr;

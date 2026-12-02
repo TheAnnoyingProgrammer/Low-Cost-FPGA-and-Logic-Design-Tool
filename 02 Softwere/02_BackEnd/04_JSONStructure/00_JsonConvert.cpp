@@ -36,13 +36,26 @@ Json toJson(const Instance& instance)
             {"x", instance.position.x}, {"y", instance.position.y} };
 }
 
+Json toJson(const Port& port)
+{
+    return { {"name", port.name}, {"direction", pinTypeToString(port.direction)}, {"y", port.position.y} };
+}
+
+Port portFromJson(const Json& json)
+{
+    return { json.at("name"), pinTypeFromString(json.value("direction", "input")), { 0.0, json.value("y", 0.0) } };
+}
+
 Json toJson(const Definition& definition)
 {
     return { {"name", definition.name},
             {"pins", toJsonArray(definition.pins)},
             {"symbol", toJson(definition.symbol)},
             {"instances", toJsonArray(definition.instances)},
-            {"wires", toJsonArray(definition.wires)} };
+            {"wires", toJsonArray(definition.wires)},
+            {"ports", toJsonArray(definition.ports)},
+            {"width", definition.boardWidth},
+            {"height", definition.boardHeight} };
 }
 
 Pin pinFromJson(const Json& json)
@@ -74,5 +87,9 @@ Definition definitionFromJson(const Json& json)
     definition.symbol = symbolFromJson(json.value("symbol", Json::object()));
     definition.instances = fromJsonArray<Instance>(json.value("instances", Json::array()), instanceFromJson);
     definition.wires = fromJsonArray<Wire>(json.value("wires", Json::array()), wireFromJson);
+    definition.ports = fromJsonArray<Port>(json.value("ports", Json::array()), portFromJson);
+    definition.boardWidth = json.value("width", 0.0);
+    definition.boardHeight = json.value("height", 0.0);
+    layoutPorts(definition.ports, definition.boardWidth, true);
     return definition;
 }

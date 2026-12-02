@@ -1,4 +1,5 @@
 #include "00_Project.h"
+#include <algorithm>
 
 namespace
 {
@@ -14,12 +15,143 @@ std::string namePart(const std::string& definitionId)
     const auto separator = definitionId.find(idSeparator);
     return separator == std::string::npos ? "" : definitionId.substr(separator + 1);
 }
+
+std::string defaultPortName(PinType direction, int index)
+{
+    return std::string(direction == PinType::Input ? "X" : "Y") + "[" + std::to_string(index) + "]";
+}
 }
 
 Project::Project()
     : name("Untitled")
 {
     addLibrary(Library::makePrimitive());
+    setDefaultPorts(BoardLayout::ProjectPortCount, BoardLayout::ProjectPortCount);
+}
+
+Project Project::makeModule(const std::string& name, int inputCount, int outputCount)
+{
+    Project module;
+    module.kind = DocumentKind::Module;
+    module.name = name;
+    module.boardWidth = BoardLayout::ModuleWidth;
+    module.setDefaultPorts(inputCount, outputCount);
+    module.moduleHeight = autoBoardHeight(module.ports);
+    return module;
+}
+
+Project Project::fromDefinition(const Definition& module, const Project& parent)
+{
+    Project editable;
+    editable.kind = DocumentKind::Module;
+    editable.name = module.name;
+    editable.boardWidth = module.boardWidth > 0.0 ? module.boardWidth : BoardLayout::ModuleWidth;
+    editable.libraryPaths = parent.libraryPaths;
+    editable.libraries = parent.libraries;
+    auto modulesLibrary = editable.libraries.find(modulesLibraryName);
+    if (modulesLibrary != editable.libraries.end()) modulesLibrary->second.getDefinitions().erase(module.name);
+    editable.ports = module.ports;
+    editable.moduleHeight = module.boardHeight > 0.0 ? module.boardHeight : autoBoardHeight(module.ports);
+    editable.instances = module.instances;
+    editable.wires = module.wires;
+    editable.layoutPorts();
+    editable.resolveDefinitions();
+    editable.syncInstanceCounters();
+    return editable;
+}
+
+double Project::boardHeight() const
+{
+    if (!hasResizableHeight()) return autoBoardHeight(ports);
+    return std::max(moduleHeight, minimumBoardHeight());
+}
+
+double Project::minimumBoardHeight() const
+{
+    return std::max(2 * BoardLayout::PortMargin, lowestPortY(ports) + BoardLayout::PortMargin);
+}
+
+bool Project::hasResizableHeight() const
+{
+    return kind == DocumentKind::Module;
+}
+
+double Project::minimumBoardWidth() const
+{
+    return 2 * BoardLayout::PortZone + BoardLayout::MinimumInnerWidth;
+}
+
+int Project::portCount(PinType direction) const
+{
+    return static_cast<int>(std::count_if(ports.begin(), ports.end(),
+                                          [direction](const Port& port) { return port.direction == direction; }));
+}
+
+void Project::setDefaultPorts(int inputCount, int outputCount)
+{
+    ports.clear();
+    const bool keepHeights = hasResizableHeight();
+    for (int i = 0; i < inputCount; ++i) ports.push_back({ defaultPortName(PinType::Input, i), PinType::Input, {} });
+    for (int i = 0; i < outputCount; ++i) ports.push_back({ defaultPortName(PinType::Output, i), PinType::Output, {} });
+    ::layoutPorts(ports, boardWidth, false);
+    if (keepHeights) layoutPorts();
+}
+
+bool Project::addPort(PinType direction)
+{
+    if (kind != DocumentKind::Module) return false;
+    ports.push_back({ defaultPortName(direction, portCount(direction)), direction, {} });
+    layoutPorts();
+    moduleHeight = std::max(moduleHeight, minimumBoardHeight());
+    return true;
+}
+
+bool Project::removePort(PinType direction)
+{
+    if (kind != DocumentKind::Module || portCount(direction) <= BoardLayout::MinimumPortCount) return false;
+    for (auto port = ports.rbegin(); port != ports.rend(); ++port)
+        if (port->direction == direction)
+        {
+            ports.erase(std::next(port).base());
+            break;
+        }
+    layoutPorts();
+    return true;
+}
+
+void Project::layoutPorts()
+{
+    ::layoutPorts(ports, boardWidth, hasResizableHeight());
+}
+
+Definition Project::toModuleDefinition() const
+{
+    Definition module = Definition::makeModule(name, boardWidth, ports, instances, wires);
+    module.boardHeight = boardHeight();
+    return module;
+}
+
+void Project::storeModule(const Definition& module)
+{
+    Library& modulesLibrary = libraries.try_emplace(modulesLibraryName, Library(modulesLibraryName)).first->second;
+    modulesLibrary.add(module);
+    resolveDefinitions();
+}
+
+void Project::mergeModulesFrom(const Project& other)
+{
+    for (const Definition* module : other.modules())
+        if (!(kind == DocumentKind::Module && module->name == name)) storeModule(*module);
+}
+
+std::vector<const Definition*> Project::modules() const
+{
+    std::vector<const Definition*> found;
+    auto modulesLibrary = libraries.find(modulesLibraryName);
+    if (modulesLibrary == libraries.end()) return found;
+    for (const auto& [definitionName, definition] : modulesLibrary->second.getDefinitions())
+        found.push_back(&definition);
+    return found;
 }
 
 void Project::addLibrary(const Library& library)
@@ -50,6 +182,21 @@ std::string Project::nextInstanceName(const std::string& definitionName)
 {
     const int number = ++instanceCounters[definitionName];
     return definitionName + "_" + std::to_string(number);
+}
+
+void Project::syncInstanceCounters()
+{
+    instanceCounters.clear();
+    for (const Instance& instance : instances)
+    {
+        if (!instance.definition) continue;
+        const std::string prefix = instance.definition->name + "_";
+        if (instance.name.rfind(prefix, 0) != 0) continue;
+        const std::string suffix = instance.name.substr(prefix.size());
+        if (suffix.empty() || suffix.find_first_not_of("0123456789") != std::string::npos) continue;
+        int& counter = instanceCounters[instance.definition->name];
+        counter = std::max(counter, std::stoi(suffix));
+    }
 }
 
 void Project::resolveDefinitions()

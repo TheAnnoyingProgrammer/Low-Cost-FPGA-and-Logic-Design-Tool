@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QGraphicsLineItem>
+#include <QPen>
 
 class Project;
 
@@ -8,6 +9,8 @@ class WireItem : public QGraphicsLineItem
 {
 public:
     enum { Type = UserType + 3 };
+
+    static QPen wirePen();
 
     WireItem(int wireIndex, const QPointF& start, const QPointF& end, Project& project);
     int type() const override { return Type; }

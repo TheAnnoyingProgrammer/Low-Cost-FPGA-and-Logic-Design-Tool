@@ -1,0 +1,443 @@
+diff --git a/02 Softwere/01_FrontEnd/00_MainWindow/mainwindow.cpp b/02 Softwere/01_FrontEnd/00_MainWindow/mainwindow.cpp
+index a765ff5..d956e46 100644
+--- a/02 Softwere/01_FrontEnd/00_MainWindow/mainwindow.cpp	
++++ b/02 Softwere/01_FrontEnd/00_MainWindow/mainwindow.cpp	
+@@ -2,14 +2,25 @@
+ #include "../01_MenuBar/00_MenuBar.h"
+ #include "../02_Canvas/00_Canvas.h"
+ #include "../03_ComponentBar/00_ComponentBar.h"
++#include <QMenuBar>
+ #include <QToolBar>
+ 
++namespace
++{
++const QString menuBarStyle = R"(
++QMenuBar { background: #F4F7F5; font-size: 15px; padding: 4px 8px; border-bottom: 1px solid #DDE3DF; }
++QMenuBar::item { padding: 6px 12px; background: transparent; color: #1E3A2B; }
++QMenuBar::item:selected { background: #E1ECE4; border-radius: 6px; }
++)";
++}
++
+ MainWindow::MainWindow(QWidget *parent)
+     : QMainWindow(parent)
+     , canvas(new Canvas(project, this))
+ {
+     setWindowTitle("BuddyBoard IDE");
+     buildMenuBar(menuBar(), project, canvas);
++    menuBar()->setStyleSheet(menuBarStyle);
+ 
+     setCentralWidget(canvas);
+ 
+diff --git a/02 Softwere/01_FrontEnd/02_Canvas/00_Canvas.cpp b/02 Softwere/01_FrontEnd/02_Canvas/00_Canvas.cpp
+index 55e0f30..11281d0 100644
+--- a/02 Softwere/01_FrontEnd/02_Canvas/00_Canvas.cpp	
++++ b/02 Softwere/01_FrontEnd/02_Canvas/00_Canvas.cpp	
+@@ -21,11 +21,12 @@
+ 
+ namespace
+ {
+-const QColor outsideColour(233, 235, 239);
+-const QColor boardColour(250, 250, 251);
+-const QColor gridColour(208, 212, 219);
++const QColor outsideColour(244, 247, 245);
++const QColor boardColour(255, 255, 255);
++const QColor gridColour(228, 232, 236);
+ const QColor stripColour(178, 216, 160);
+-const QColor markColour(27, 127, 59);
++const QColor markColour(46, 125, 80);
++const double stripInset = 10.0;
+ const double junctionRadius = 4.0;
+ const double danglingSize = 6.0;
+ 
+@@ -405,20 +406,33 @@ void Canvas::drawBackground(QPainter* painter, const QRectF& rect)
+     painter->save();
+     painter->setClipPath(boardShape);
+     painter->fillRect(board, boardColour);
++    drawGridLines(painter, rect.intersected(board));
++    drawPortStrips(painter);
++    painter->restore();
++}
+ 
+-    painter->setPen(QPen(gridColour, 1.5, Qt::SolidLine, Qt::RoundCap));
+-    const QRectF area = rect.intersected(board);
++void Canvas::drawGridLines(QPainter* painter, const QRectF& area) const
++{
++    painter->setPen(QPen(gridColour, 1.0));
+     const double left = std::floor(area.left() / Board::Grid) * Board::Grid;
+     const double top = std::floor(area.top() / Board::Grid) * Board::Grid;
+-    QVector<QPointF> dots;
++    QVector<QLineF> lines;
+     for (double x = left; x <= area.right(); x += Board::Grid)
+-        for (double y = top; y <= area.bottom(); y += Board::Grid)
+-            dots.append(QPointF(x, y));
+-    painter->drawPoints(dots.data(), static_cast<int>(dots.size()));
++        lines.append(QLineF(x, area.top(), x, area.bottom()));
++    for (double y = top; y <= area.bottom(); y += Board::Grid)
++        lines.append(QLineF(area.left(), y, area.right(), y));
++    painter->drawLines(lines);
++}
+ 
+-    painter->fillRect(QRectF(0, 0, Board::PortZone, Board::Height), stripColour);
+-    painter->fillRect(QRectF(Board::Width - Board::PortZone, 0, Board::PortZone, Board::Height), stripColour);
+-    painter->restore();
++void Canvas::drawPortStrips(QPainter* painter) const
++{
++    const double stripHeight = Board::Height - 2 * stripInset;
++    const QRectF inputStrip(stripInset, stripInset, Board::PortZone - stripInset, stripHeight);
++    const QRectF outputStrip(Board::Width - Board::PortZone, stripInset, Board::PortZone - stripInset, stripHeight);
++    painter->setPen(Qt::NoPen);
++    painter->setBrush(stripColour);
++    painter->drawRoundedRect(inputStrip, Board::CornerRadius, Board::CornerRadius);
++    painter->drawRoundedRect(outputStrip, Board::CornerRadius, Board::CornerRadius);
+ }
+ 
+ PinItem* Canvas::nearestPinWithin(const QPointF& scenePosition, double distance) const
+diff --git a/02 Softwere/01_FrontEnd/02_Canvas/00_Canvas.h b/02 Softwere/01_FrontEnd/02_Canvas/00_Canvas.h
+index 61e2e2e..5b9d23d 100644
+--- a/02 Softwere/01_FrontEnd/02_Canvas/00_Canvas.h	
++++ b/02 Softwere/01_FrontEnd/02_Canvas/00_Canvas.h	
+@@ -83,6 +83,8 @@ protected:
+     void drawForeground(QPainter* painter, const QRectF& rect) override;
+ 
+ private:
++    void drawGridLines(QPainter* painter, const QRectF& area) const;
++    void drawPortStrips(QPainter* painter) const;
+     void addPorts();
+     void applyZoom();
+     void zoomAt(const QPoint& viewPosition, double factor);
+diff --git a/02 Softwere/01_FrontEnd/02_Canvas/01_GateItem.cpp b/02 Softwere/01_FrontEnd/02_Canvas/01_GateItem.cpp
+index 648827e..938853c 100644
+--- a/02 Softwere/01_FrontEnd/02_Canvas/01_GateItem.cpp	
++++ b/02 Softwere/01_FrontEnd/02_Canvas/01_GateItem.cpp	
+@@ -4,15 +4,82 @@
+ #include <QFont>
+ #include <QPainter>
+ #include <QPen>
++#include <algorithm>
+ #include "02_BackEnd/00_ClassStructures/00_Project.h"
+ 
+ namespace
+ {
+ const double pinRadius = 9.0;
+-const QColor fillColour(238, 243, 255);
+-const QColor edgeColour(70, 85, 110);
++const double inputLeadLength = 10.0;
++const double outputLeadLength = 8.0;
++const double bodyMargin = 4.0;
++const double bubbleRadius = 5.0;
++const double xorGap = 8.0;
++const double outlineWidth = 3.0;
++const double leadWidth = 3.0;
++const double customCornerRadius = 12.0;
++const QColor fillColour(232, 239, 255);
++const QColor edgeColour(74, 105, 189);
+ const QColor selectedColour(47, 125, 246);
+-const QColor textColour(35, 50, 77);
++const QColor textColour(35, 61, 128);
++const QColor leadColour(43, 47, 54);
++
++bool isInverted(GateType type)
++{
++    return type == GateType::NOT || type == GateType::NAND || type == GateType::NOR || type == GateType::XNOR;
++}
++
++bool isOrFamily(GateType type)
++{
++    return type == GateType::OR || type == GateType::NOR || type == GateType::XOR || type == GateType::XNOR;
++}
++
++bool isXorFamily(GateType type)
++{
++    return type == GateType::XOR || type == GateType::XNOR;
++}
++
++QPainterPath andBodyPath(const QRectF& body)
++{
++    const double curveWidth = std::min(body.height() / 2, body.width() / 2);
++    QPainterPath path;
++    path.moveTo(body.topLeft());
++    path.lineTo(body.right() - curveWidth, body.top());
++    path.arcTo(QRectF(body.right() - 2 * curveWidth, body.top(), 2 * curveWidth, body.height()), 90, -180);
++    path.lineTo(body.bottomLeft());
++    path.closeSubpath();
++    return path;
++}
++
++QPainterPath orBodyPath(const QRectF& body)
++{
++    const double tipControlX = body.left() + body.width() * 0.6;
++    const double backControlX = body.left() + body.width() * 0.3;
++    QPainterPath path;
++    path.moveTo(body.topLeft());
++    path.quadTo(tipControlX, body.top(), body.right(), body.center().y());
++    path.quadTo(tipControlX, body.bottom(), body.left(), body.bottom());
++    path.quadTo(backControlX, body.center().y(), body.left(), body.top());
++    path.closeSubpath();
++    return path;
++}
++
++QPainterPath notBodyPath(const QRectF& body)
++{
++    QPainterPath path;
++    path.moveTo(body.topLeft());
++    path.lineTo(body.right(), body.center().y());
++    path.lineTo(body.bottomLeft());
++    path.closeSubpath();
++    return path;
++}
++
++QPainterPath bodyPathFor(GateType type, const QRectF& body)
++{
++    if (type == GateType::NOT) return notBodyPath(body);
++    if (isOrFamily(type)) return orBodyPath(body);
++    return andBodyPath(body);
++}
+ }
+ 
+ PinItem::PinItem(QGraphicsItem* parent)
+@@ -26,32 +93,107 @@ GateItem::GateItem(int instanceIndex, const Definition& definition, Project& pro
+     : QGraphicsRectItem(0, 0, definition.symbol.width, definition.symbol.height)
+     , instanceIndex(instanceIndex)
+     , project(project)
++    , gateType(definition.gateType)
+ {
+-    setPen(QPen(edgeColour, 2.5));
++    setPen(Qt::NoPen);
+     setFlags(ItemIsSelectable | ItemSendsGeometryChanges);
++    setToolTip(QString::fromStdString(definition.name));
+ 
+-    auto* label = new QGraphicsSimpleTextItem(QString::fromStdString(definition.name), this);
+-    QFont font = label->font();
+-    font.setPixelSize(Board::TextSize);
+-    label->setFont(font);
+-    label->setBrush(textColour);
+-    const QRectF textBox = label->boundingRect();
+-    label->setPos((rect().width() - textBox.width()) / 2, (rect().height() - textBox.height()) / 2);
++    if (!gateType) addLabel(QString::fromStdString(definition.name));
+ 
+     for (const Pin& pin : definition.pins)
+     {
+         auto* dot = new PinItem(this);
+         dot->setToolTip(QString::fromStdString(pin.name));
+         dot->setPos(pin.offset.x, pin.offset.y);
++        if (pin.type == PinType::Input) inputPinYs.push_back(pin.offset.y);
+     }
+ }
+ 
++void GateItem::addLabel(const QString& name)
++{
++    auto* label = new QGraphicsSimpleTextItem(name, this);
++    QFont font = label->font();
++    font.setPixelSize(Board::TextSize);
++    font.setBold(true);
++    label->setFont(font);
++    label->setBrush(textColour);
++    const QRectF textBox = label->boundingRect();
++    label->setPos((rect().width() - textBox.width()) / 2, (rect().height() - textBox.height()) / 2);
++}
++
++QRectF GateItem::bodyRect() const
++{
++    const double left = inputLeadLength + (isXorFamily(*gateType) ? xorGap : 0.0);
++    const double right = rect().width() - outputLeadLength - (isInverted(*gateType) ? 2 * bubbleRadius : 0.0);
++    return QRectF(left, bodyMargin, right - left, rect().height() - 2 * bodyMargin);
++}
++
++QPen GateItem::outlinePen() const
++{
++    return QPen(isSelected() ? selectedColour : edgeColour, outlineWidth, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
++}
++
+ void GateItem::paint(QPainter* painter, const QStyleOptionGraphicsItem*, QWidget*)
+ {
+     painter->setRenderHint(QPainter::Antialiasing);
++    if (gateType) paintGateSymbol(painter);
++    else paintCustomBlock(painter);
++}
++
++void GateItem::paintGateSymbol(QPainter* painter) const
++{
++    const QRectF body = bodyRect();
++    paintInputLeads(painter, body);
++    paintOutputLead(painter, body);
++
++    painter->setPen(outlinePen());
+     painter->setBrush(fillColour);
+-    painter->setPen(isSelected() ? QPen(selectedColour, 2.5) : QPen(edgeColour, 1.5));
+-    painter->drawRoundedRect(rect(), 4, 4);
++    painter->drawPath(bodyPathFor(*gateType, body));
++
++    if (isXorFamily(*gateType)) paintXorBackCurve(painter, body);
++    if (isInverted(*gateType)) paintBubble(painter, body);
++}
++
++void GateItem::paintCustomBlock(QPainter* painter) const
++{
++    painter->setPen(outlinePen());
++    painter->setBrush(fillColour);
++    painter->drawRoundedRect(rect(), customCornerRadius, customCornerRadius);
++}
++
++void GateItem::paintInputLeads(QPainter* painter, const QRectF& body) const
++{
++    const double leadEndX = body.left() + body.width() * 0.2;
++    painter->setPen(QPen(leadColour, leadWidth, Qt::SolidLine, Qt::FlatCap));
++    for (double pinY : inputPinYs)
++        painter->drawLine(QPointF(0.0, pinY), QPointF(leadEndX, pinY));
++}
++
++void GateItem::paintOutputLead(QPainter* painter, const QRectF& body) const
++{
++    const double leadStartX = body.right() + (isInverted(*gateType) ? 2 * bubbleRadius : 0.0);
++    const double outputY = rect().height() / 2;
++    painter->setPen(QPen(leadColour, leadWidth, Qt::SolidLine, Qt::FlatCap));
++    painter->drawLine(QPointF(leadStartX, outputY), QPointF(rect().width(), outputY));
++}
++
++void GateItem::paintBubble(QPainter* painter, const QRectF& body) const
++{
++    painter->setPen(outlinePen());
++    painter->setBrush(fillColour);
++    painter->drawEllipse(QPointF(body.right() + bubbleRadius, body.center().y()), bubbleRadius, bubbleRadius);
++}
++
++void GateItem::paintXorBackCurve(QPainter* painter, const QRectF& body) const
++{
++    const double curveX = body.left() - xorGap;
++    QPainterPath curve;
++    curve.moveTo(curveX, body.top());
++    curve.quadTo(curveX + body.width() * 0.3, body.center().y(), curveX, body.bottom());
++    painter->setPen(outlinePen());
++    painter->setBrush(Qt::NoBrush);
++    painter->drawPath(curve);
+ }
+ 
+ QVariant GateItem::itemChange(GraphicsItemChange change, const QVariant& value)
+@@ -62,4 +204,4 @@ QVariant GateItem::itemChange(GraphicsItemChange change, const QVariant& value)
+     if (change == ItemPositionHasChanged)
+         project.instances[instanceIndex].position = { pos().x(), pos().y() };
+     return QGraphicsRectItem::itemChange(change, value);
+-}
+\ No newline at end of file
++}
+diff --git a/02 Softwere/01_FrontEnd/02_Canvas/01_GateItem.h b/02 Softwere/01_FrontEnd/02_Canvas/01_GateItem.h
+index a13110a..e258747 100644
+--- a/02 Softwere/01_FrontEnd/02_Canvas/01_GateItem.h	
++++ b/02 Softwere/01_FrontEnd/02_Canvas/01_GateItem.h	
+@@ -2,6 +2,10 @@
+ 
+ #include <QGraphicsEllipseItem>
+ #include <QGraphicsRectItem>
++#include <QPainterPath>
++#include <optional>
++#include <vector>
++#include "02_BackEnd/00_ClassStructures/05_Support.h"
+ 
+ class Definition;
+ class Project;
+@@ -32,6 +36,18 @@ protected:
+     QVariant itemChange(GraphicsItemChange change, const QVariant& value) override;
+ 
+ private:
++    QRectF bodyRect() const;
++    QPen outlinePen() const;
++    void addLabel(const QString& name);
++    void paintGateSymbol(QPainter* painter) const;
++    void paintCustomBlock(QPainter* painter) const;
++    void paintInputLeads(QPainter* painter, const QRectF& body) const;
++    void paintOutputLead(QPainter* painter, const QRectF& body) const;
++    void paintBubble(QPainter* painter, const QRectF& body) const;
++    void paintXorBackCurve(QPainter* painter, const QRectF& body) const;
++
+     int instanceIndex;
+     Project& project;
+-};
+\ No newline at end of file
++    std::optional<GateType> gateType;
++    std::vector<double> inputPinYs;
++};
+diff --git a/02 Softwere/01_FrontEnd/02_Canvas/02_WireItem.cpp b/02 Softwere/01_FrontEnd/02_Canvas/02_WireItem.cpp
+index 307a5c7..c8149cd 100644
+--- a/02 Softwere/01_FrontEnd/02_Canvas/02_WireItem.cpp	
++++ b/02 Softwere/01_FrontEnd/02_Canvas/02_WireItem.cpp	
+@@ -6,7 +6,7 @@
+ 
+ namespace
+ {
+-const QColor wireColour(27, 127, 59);
++const QColor wireColour(46, 125, 80);
+ const QColor selectedColour(47, 125, 246);
+ const double hitWidth = 8.0;
+ }
+diff --git a/02 Softwere/01_FrontEnd/03_ComponentBar/00_ComponentBar.cpp b/02 Softwere/01_FrontEnd/03_ComponentBar/00_ComponentBar.cpp
+index a98371c..0789ce2 100644
+--- a/02 Softwere/01_FrontEnd/03_ComponentBar/00_ComponentBar.cpp	
++++ b/02 Softwere/01_FrontEnd/03_ComponentBar/00_ComponentBar.cpp	
+@@ -2,6 +2,7 @@
+ #include <QAction>
+ #include <QActionGroup>
+ #include <QToolBar>
++#include <QWidget>
+ #include "01_FrontEnd/02_Canvas/00_Canvas.h"
+ #include "02_BackEnd/00_ClassStructures/00_Project.h"
+ 
+@@ -21,6 +22,21 @@ QString keyFor(Canvas::Tool tool, const std::string& definitionId)
+     return {};
+ }
+ 
++const QString componentBarStyle = R"(
++QToolBar { background: #F4F7F5; border: none; border-bottom: 1px solid #DDE3DF; padding: 8px 12px; spacing: 8px; }
++QToolButton { font-size: 15px; font-weight: 600; padding: 6px 16px; border-radius: 10px; border: 1px solid #D5DBD7; background: #FFFFFF; color: #1E3A2B; }
++QToolButton[toolKind="gate"] { background: #E8F3E9; border-color: #CFE3D2; }
++QToolButton:hover { border-color: #0B4D2C; }
++QToolButton:checked { background: #0B4D2C; border-color: #0B4D2C; color: #FFFFFF; }
++QToolBar::separator { width: 1px; background: #D5DBD7; margin: 4px 8px; }
++)";
++
++void tagToolKind(QToolBar* bar, QAction* action, const QString& kind)
++{
++    if (QWidget* button = bar->widgetForAction(action))
++        button->setProperty("toolKind", kind);
++}
++
+ void activate(Canvas* canvas, const QString& key)
+ {
+     if (key == "wire")        canvas->setTool(Canvas::Tool::Wire);
+@@ -37,27 +53,31 @@ void buildComponentBar(QToolBar* bar, const Project& project, Canvas* canvas)
+     auto* group = new QActionGroup(bar);
+     group->setExclusionPolicy(QActionGroup::ExclusionPolicy::ExclusiveOptional);
+ 
+-    auto addTool = [&](const QString& text, const QString& key) {
++    auto addTool = [&](const QString& text, const QString& key, const QString& kind) {
+         QAction* action = bar->addAction(text);
+         action->setCheckable(true);
+         action->setData(key);
+         group->addAction(action);
++        tagToolKind(bar, action, kind);
+     };
+ 
+-    addTool("Wire", "wire");
+-    addTool("Move", "move");
+-    addTool("Copy", "copy");
+-    addTool("Delete", "delete");
++    bar->setMovable(false);
++    addTool("Wire", "wire", "edit");
++    addTool("Move", "move", "edit");
++    addTool("Copy", "copy", "edit");
++    addTool("Delete", "delete", "edit");
+     bar->addSeparator();
+ 
+     for (const auto& [libraryName, library] : project.libraries)
+     {
+         for (const auto& [definitionName, definition] : library.getDefinitions())
+             addTool(QString::fromStdString(definitionName),
+-                    "place:" + QString::fromStdString(libraryName + ":" + definitionName));
++                    "place:" + QString::fromStdString(libraryName + ":" + definitionName), "gate");
+         bar->addSeparator();
+     }
+ 
++    bar->setStyleSheet(componentBarStyle);
++
+     QObject::connect(group, &QActionGroup::triggered, canvas, [canvas](QAction* action) {
+         if (action->isChecked()) activate(canvas, action->data().toString());
+         else canvas->setTool(Canvas::Tool::Select);

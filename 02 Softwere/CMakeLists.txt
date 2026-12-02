@@ -16,6 +16,8 @@ set(PROJECT_SOURCES
     01_FrontEnd/main.cpp
     01_FrontEnd/00_MainWindow/mainwindow.cpp
     01_FrontEnd/00_MainWindow/mainwindow.h
+    01_FrontEnd/00_MainWindow/01_Workspace.h
+    01_FrontEnd/00_MainWindow/01_Workspace.cpp
     01_FrontEnd/01_MenuBar/00_MenuBar.cpp
     01_FrontEnd/01_MenuBar/00_MenuBar.h
     01_FrontEnd/01_MenuBar/01_File.cpp
@@ -32,6 +34,13 @@ set(PROJECT_SOURCES
     01_FrontEnd/02_Canvas/03_PortItem.cpp
     01_FrontEnd/03_ComponentBar/00_ComponentBar.h
     01_FrontEnd/03_ComponentBar/00_ComponentBar.cpp
+    02_BackEnd/01_VerilogProcessing/00_Pipeline.h
+    02_BackEnd/01_VerilogProcessing/00_Pipeline.cpp
+    01_FrontEnd/04_PipelineBar/00_PipelineBar.h
+    01_FrontEnd/04_PipelineBar/00_PipelineBar.cpp
+    01_FrontEnd/04_PipelineBar/01_StageProgressBar.h
+    01_FrontEnd/04_PipelineBar/01_StageProgressBar.cpp
+    01_FrontEnd/09_Icons/00_Icons.qrc
     02_BackEnd/00_ClassStructures/00_Project.h
     02_BackEnd/00_ClassStructures/00_Project.cpp
     02_BackEnd/00_ClassStructures/01_Library.h

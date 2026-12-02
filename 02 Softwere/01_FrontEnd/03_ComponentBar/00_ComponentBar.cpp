@@ -1,12 +1,20 @@
 #include "00_ComponentBar.h"
 #include <QAction>
 #include <QActionGroup>
+#include <QIcon>
+#include <QMenu>
 #include <QToolBar>
+#include <QToolButton>
+#include <algorithm>
+#include <vector>
 #include "01_FrontEnd/02_Canvas/00_Canvas.h"
 #include "02_BackEnd/00_ClassStructures/00_Project.h"
 
 namespace
 {
+const std::string primitiveLibraryName = "Primitive";
+const std::vector<std::string> mainGateNames{ "NOT", "AND", "OR", "XOR" };
+
 QString keyFor(Canvas::Tool tool, const std::string& definitionId)
 {
     switch (tool)
@@ -30,6 +38,58 @@ void activate(Canvas* canvas, const QString& key)
     else if (key.startsWith("place:"))
         canvas->setTool(Canvas::Tool::Place, key.mid(6).toStdString());
 }
+
+QString placeKey(const std::string& libraryName, const std::string& definitionName)
+{
+    return "place:" + QString::fromStdString(libraryName + ":" + definitionName);
+}
+
+bool isMainGate(const std::string& libraryName, const std::string& definitionName)
+{
+    return libraryName == primitiveLibraryName
+           && std::find(mainGateNames.begin(), mainGateNames.end(), definitionName) != mainGateNames.end();
+}
+
+QAction* addTool(QWidget* container, QActionGroup* group, const QString& text, const QString& key)
+{
+    auto* action = new QAction(text, group);
+    action->setCheckable(true);
+    action->setData(key);
+    container->addAction(action);
+    return action;
+}
+
+void addIconTool(QToolBar* bar, QActionGroup* group, const QString& text, const QString& key)
+{
+    QAction* action = addTool(bar, group, text, key);
+    action->setIcon(QIcon(":/icons/" + key + ".png"));
+    action->setToolTip(text);
+}
+
+void addMainGates(QToolBar* bar, QActionGroup* group, const Project& project)
+{
+    auto primitive = project.libraries.find(primitiveLibraryName);
+    if (primitive == project.libraries.end()) return;
+    for (const std::string& gateName : mainGateNames)
+        if (primitive->second.find(gateName))
+            addTool(bar, group, QString::fromStdString(gateName), placeKey(primitiveLibraryName, gateName));
+}
+
+void addOtherGatesButton(QToolBar* bar, QActionGroup* group, const Project& project)
+{
+    auto* button = new QToolButton(bar);
+    button->setText("Other Gates");
+    button->setPopupMode(QToolButton::InstantPopup);
+    auto* menu = new QMenu(button);
+    button->setMenu(menu);
+
+    for (const auto& [libraryName, library] : project.libraries)
+        for (const auto& [definitionName, definition] : library.getDefinitions())
+            if (!isMainGate(libraryName, definitionName))
+                addTool(menu, group, QString::fromStdString(definitionName), placeKey(libraryName, definitionName));
+
+    bar->addWidget(button);
+}
 }
 
 void buildComponentBar(QToolBar* bar, const Project& project, Canvas* canvas)
@@ -37,26 +97,14 @@ void buildComponentBar(QToolBar* bar, const Project& project, Canvas* canvas)
     auto* group = new QActionGroup(bar);
     group->setExclusionPolicy(QActionGroup::ExclusionPolicy::ExclusiveOptional);
 
-    auto addTool = [&](const QString& text, const QString& key) {
-        QAction* action = bar->addAction(text);
-        action->setCheckable(true);
-        action->setData(key);
-        group->addAction(action);
-    };
-
-    addTool("Wire", "wire");
-    addTool("Move", "move");
-    addTool("Copy", "copy");
-    addTool("Delete", "delete");
+    addIconTool(bar, group, "Wire", "wire");
+    addIconTool(bar, group, "Move", "move");
+    addIconTool(bar, group, "Copy", "copy");
+    addIconTool(bar, group, "Delete", "delete");
     bar->addSeparator();
 
-    for (const auto& [libraryName, library] : project.libraries)
-    {
-        for (const auto& [definitionName, definition] : library.getDefinitions())
-            addTool(QString::fromStdString(definitionName),
-                    "place:" + QString::fromStdString(libraryName + ":" + definitionName));
-        bar->addSeparator();
-    }
+    addMainGates(bar, group, project);
+    addOtherGatesButton(bar, group, project);
 
     QObject::connect(group, &QActionGroup::triggered, canvas, [canvas](QAction* action) {
         if (action->isChecked()) activate(canvas, action->data().toString());

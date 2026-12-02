@@ -7,13 +7,21 @@
 #include "03_Instance.h"
 #include "04_Wire.h"
 
+inline const std::string modulesLibraryName = "Modules";
+
 class Project
 {
 public:
     Project();
 
+    static Project makeModule(const std::string& name, int inputCount, int outputCount);
+    static Project fromDefinition(const Definition& module, const Project& parent);
+
     std::string name;
     std::string filePath;
+    DocumentKind kind = DocumentKind::Project;
+    double boardWidth = BoardLayout::ProjectWidth;
+    double moduleHeight = 0.0;
 
     std::vector<std::string> libraryPaths;
     std::map<std::string, Library> libraries;
@@ -26,6 +34,22 @@ public:
     Instance* place(const std::string& definitionId, Point position);
     void addWire(Point start, Point end);
     void resolveDefinitions();
+    void syncInstanceCounters();
+
+    double boardHeight() const;
+    double minimumBoardWidth() const;
+    double minimumBoardHeight() const;
+    bool hasResizableHeight() const;
+    int portCount(PinType direction) const;
+    void setDefaultPorts(int inputCount, int outputCount);
+    bool addPort(PinType direction);
+    bool removePort(PinType direction);
+    void layoutPorts();
+
+    Definition toModuleDefinition() const;
+    void storeModule(const Definition& module);
+    void mergeModulesFrom(const Project& other);
+    std::vector<const Definition*> modules() const;
 
 private:
     void resolve(std::vector<Instance>& targets) const;
