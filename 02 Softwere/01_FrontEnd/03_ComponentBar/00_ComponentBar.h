@@ -1,7 +1,6 @@
 #pragma once
 
 class QToolBar;
-class Project;
-class Canvas;
+class Workspace;
 
-void buildComponentBar(QToolBar* bar, const Project& project, Canvas* canvas);
+void buildComponentBar(QToolBar* bar, Workspace& workspace);

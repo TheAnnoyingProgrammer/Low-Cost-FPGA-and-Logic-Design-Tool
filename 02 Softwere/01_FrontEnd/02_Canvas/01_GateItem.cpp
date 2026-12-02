@@ -85,7 +85,7 @@ GateItem::GateItem(int instanceIndex, const Definition& definition, Project& pro
 QVariant GateItem::itemChange(GraphicsItemChange change, const QVariant& value)
 {
     if (change == ItemPositionChange)
-        return Canvas::constrainGatePosition(value.toPointF(), rect().size());
+        return Canvas::constrainGatePosition(value.toPointF(), rect().size(), project);
 
     if (change == ItemPositionHasChanged)
         project.instances[instanceIndex].position = { pos().x(), pos().y() };

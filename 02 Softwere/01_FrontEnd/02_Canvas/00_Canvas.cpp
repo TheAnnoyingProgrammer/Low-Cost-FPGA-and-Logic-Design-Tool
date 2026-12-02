@@ -3,6 +3,9 @@
 #include "02_WireItem.h"
 #include "03_PortItem.h"
 #include <QAction>
+#include <QInputDialog>
+#include <QLineEdit>
+#include <QMessageBox>
 #include <QApplication>
 #include <QKeySequence>
 #include <QCursor>
@@ -19,6 +22,7 @@
 #include <QWheelEvent>
 #include <QtMath>
 #include <algorithm>
+#include <cmath>
 #include <optional>
 #include <limits>
 #include <queue>
@@ -558,102 +562,183 @@ bool Canvas::canResizeBoard() const
     return (tool == Tool::Select || tool == Tool::Move) && !carrying() && !drawingWire();
 }
 
-Canvas::ResizeEdge Canvas::resizeEdgeAt(const QPoint& viewPosition) const
+int Canvas::resizeEdgesAt(const QPoint& viewPosition) const
 {
-    const QPointF scenePosition = mapToScene(viewPosition);
+    const QPointF point = mapToScene(viewPosition);
     const double tolerance = Board::HitPixels / transform().m11();
-    const bool onRight = std::abs(scenePosition.x() - boardWidth()) <= tolerance
-                         && scenePosition.y() >= -tolerance && scenePosition.y() <= boardHeight() + tolerance;
-    const bool onBottom = project.hasResizableHeight() && std::abs(scenePosition.y() - boardHeight()) <= tolerance
-                          && scenePosition.x() >= -tolerance && scenePosition.x() <= boardWidth() + tolerance;
-    if (onRight && onBottom) return ResizeEdge::Corner;
-    if (onRight) return ResizeEdge::Right;
-    if (onBottom) return ResizeEdge::Bottom;
-    return ResizeEdge::None;
+    const bool withinX = point.x() >= -tolerance && point.x() <= boardWidth() + tolerance;
+    const bool withinY = point.y() >= -tolerance && point.y() <= boardHeight() + tolerance;
+
+    int edges = NoEdge;
+    if (withinY && std::abs(point.x()) <= tolerance) edges |= LeftEdge;
+    if (withinY && std::abs(point.x() - boardWidth()) <= tolerance) edges |= RightEdge;
+    if (withinX && std::abs(point.y()) <= tolerance) edges |= TopEdge;
+    if (withinX && std::abs(point.y() - boardHeight()) <= tolerance) edges |= BottomEdge;
+    return edges;
 }
 
-Qt::CursorShape Canvas::cursorFor(ResizeEdge edge)
+Qt::CursorShape Canvas::cursorFor(int edges)
 {
-    switch (edge)
+    const bool horizontal = edges & (LeftEdge | RightEdge);
+    const bool vertical = edges & (TopEdge | BottomEdge);
+    if (horizontal && vertical)
     {
-    case ResizeEdge::Right:  return Qt::SizeHorCursor;
-    case ResizeEdge::Bottom: return Qt::SizeVerCursor;
-    case ResizeEdge::Corner: return Qt::SizeFDiagCursor;
-    case ResizeEdge::None:   break;
+        const bool mainDiagonal = (edges & LeftEdge && edges & TopEdge) || (edges & RightEdge && edges & BottomEdge);
+        return mainDiagonal ? Qt::SizeFDiagCursor : Qt::SizeBDiagCursor;
     }
+    if (horizontal) return Qt::SizeHorCursor;
+    if (vertical) return Qt::SizeVerCursor;
     return Qt::ArrowCursor;
 }
 
-double Canvas::contentRightEdge() const
+Canvas::ContentBounds Canvas::contentBounds() const
 {
-    double right = 0.0;
+    ContentBounds bounds{ boardWidth(), boardHeight(), 0.0, 0.0 };
+    auto include = [&bounds](const QRectF& area) {
+        bounds.left = std::min(bounds.left, area.left());
+        bounds.top = std::min(bounds.top, area.top());
+        bounds.right = std::max(bounds.right, area.right());
+        bounds.bottom = std::max(bounds.bottom, area.bottom());
+    };
     for (const GateItem* gate : gates)
-        right = std::max(right, gate->mapRectToScene(gate->rect()).right());
-    for (const WireItem* wire : wires)
-        for (const QPointF& point : { wire->startPoint(), wire->endPoint() })
-            if (!pinSitsAt(point) || point.x() < boardWidth() - Board::PortZone)
-                right = std::max(right, point.x());
-    return right;
+        include(gate->mapRectToScene(gate->rect()).adjusted(-Board::GateMargin, -Board::GateMargin,
+                                                            Board::GateMargin, Board::GateMargin));
+    for (const Wire& wire : project.wires)
+        for (Point point : { wire.start, wire.end })
+            if (!isPortPosition(point)) include(QRectF(point.x, point.y, 0.0, 0.0));
+    return bounds;
 }
 
-double Canvas::contentBottomEdge() const
+bool Canvas::isPortPosition(Point point) const
 {
-    double bottom = 0.0;
-    for (const GateItem* gate : gates)
-        bottom = std::max(bottom, gate->mapRectToScene(gate->rect()).bottom());
-    for (const WireItem* wire : wires)
-        for (const QPointF& point : { wire->startPoint(), wire->endPoint() })
-            bottom = std::max(bottom, point.y());
-    return bottom;
+    for (const Port& port : project.ports)
+        if (samePosition(port.position, point)) return true;
+    return false;
 }
 
-void Canvas::startBoardResize(ResizeEdge edge)
+void Canvas::startBoardResize(int edges)
 {
     notifyBeforeChange();
-    activeResize = edge;
-    resizedWireEnds.clear();
-    for (const Port& port : project.ports)
-        if (port.direction == PinType::Output)
-            for (const DraggedWireEnd& end : endsAt(QPointF(port.position.x, port.position.y), nullptr))
-                resizedWireEnds.push_back(end);
-    viewport()->setCursor(cursorFor(edge));
+    activeResize = edges;
+    viewport()->setCursor(cursorFor(edges));
 }
 
 void Canvas::resizeBoardTo(const QPointF& scenePosition)
 {
-    if (activeResize == ResizeEdge::Right || activeResize == ResizeEdge::Corner) resizeWidthTo(scenePosition.x());
-    if (activeResize == ResizeEdge::Bottom || activeResize == ResizeEdge::Corner) resizeHeightTo(scenePosition.y());
-    updateSceneRect();
-    graphicsScene->update();
+    const QPointF snapped = snapToGrid(scenePosition);
+    if (activeResize & RightEdge) moveRightEdgeTo(snapped.x());
+    if (activeResize & BottomEdge) moveBottomEdgeTo(snapped.y());
+    if (activeResize & LeftEdge) moveLeftEdgeTo(snapped.x());
+    if (activeResize & TopEdge) moveTopEdgeTo(snapped.y());
 }
 
-void Canvas::resizeWidthTo(double sceneX)
+void Canvas::moveRightEdgeTo(double sceneX)
 {
-    const double contentLimit = contentRightEdge() + Board::GateMargin + Board::PortZone;
-    const double width = std::max({ snapToGrid(QPointF(sceneX, 0.0)).x(), project.minimumBoardWidth(),
-                                   snapToGrid(QPointF(contentLimit, 0.0)).x() });
+    const ContentBounds content = contentBounds();
+    const double width = std::max({ sceneX, project.minimumBoardWidth(), snapUp(content.right + Board::PortZone) });
     if (width == project.boardWidth) return;
 
     const double shift = width - project.boardWidth;
+    for (Wire& wire : project.wires)
+        for (Point* point : { &wire.start, &wire.end })
+            if (isOutputPortPosition(*point)) point->x += shift;
     project.boardWidth = width;
     project.layoutPorts();
-    for (PortItem* port : portItems)
-        if (port->pos().x() > 0.0) port->setPos(port->pos() + QPointF(shift, 0.0));
-    for (const DraggedWireEnd& end : resizedWireEnds)
-        setWireEnd(end.wire, end.atStart, (end.atStart ? end.wire->startPoint() : end.wire->endPoint()) + QPointF(shift, 0.0));
+    rebuildKeepingView({ 0.0, 0.0 });
 }
 
-void Canvas::resizeHeightTo(double sceneY)
+void Canvas::moveBottomEdgeTo(double sceneY)
 {
-    const double contentLimit = contentBottomEdge() + Board::GateMargin;
-    project.moduleHeight = std::max({ snapToGrid(QPointF(0.0, sceneY)).y(), project.minimumBoardHeight(),
-                                     snapToGrid(QPointF(0.0, contentLimit)).y() });
+    const ContentBounds content = contentBounds();
+    const double height = std::max({ sceneY, project.minimumBoardHeight(), snapUp(content.bottom) });
+    if (height == project.boardHeight()) return;
+
+    project.storedHeight = height;
+    rebuildKeepingView({ 0.0, 0.0 });
+}
+
+void Canvas::moveLeftEdgeTo(double sceneX)
+{
+    const ContentBounds content = contentBounds();
+    const double widest = boardWidth() - project.minimumBoardWidth();
+    const double edge = std::min({ sceneX, widest, snapDown(content.left - Board::PortZone) });
+    if (edge == 0.0) return;
+
+    const double shift = -edge;
+    for (Instance& instance : project.instances) instance.position.x += shift;
+    for (Wire& wire : project.wires)
+        for (Point* point : { &wire.start, &wire.end })
+            if (!isInputPortPosition(*point)) point->x += shift;
+    project.boardWidth += shift;
+    project.layoutPorts();
+    rebuildKeepingView({ shift, 0.0 });
+}
+
+void Canvas::moveTopEdgeTo(double sceneY)
+{
+    const ContentBounds content = contentBounds();
+    const double tallest = boardHeight() - project.minimumBoardHeight();
+    const double lowestTop = std::min(snapDown(content.top), firstPortY() - BoardLayout::PortClearance);
+    const double edge = std::min({ sceneY, tallest, lowestTop });
+    if (edge == 0.0) return;
+
+    const double shift = -edge;
+    const double height = boardHeight() + shift;
+    for (Instance& instance : project.instances) instance.position.y += shift;
+    for (Wire& wire : project.wires)
+    {
+        wire.start.y += shift;
+        wire.end.y += shift;
+    }
+    for (Port& port : project.ports) port.position.y += shift;
+    project.storedHeight = height;
+    rebuildKeepingView({ 0.0, shift });
+}
+
+double Canvas::firstPortY() const
+{
+    double first = boardHeight();
+    for (const Port& port : project.ports) first = std::min(first, port.position.y);
+    return first;
+}
+
+bool Canvas::isInputPortPosition(Point point) const
+{
+    for (const Port& port : project.ports)
+        if (port.direction == PinType::Input && samePosition(port.position, point)) return true;
+    return false;
+}
+
+bool Canvas::isOutputPortPosition(Point point) const
+{
+    for (const Port& port : project.ports)
+        if (port.direction == PinType::Output && samePosition(port.position, point)) return true;
+    return false;
+}
+
+double Canvas::snapUp(double value)
+{
+    return std::ceil(value / Board::Grid) * Board::Grid;
+}
+
+double Canvas::snapDown(double value)
+{
+    return std::floor(value / Board::Grid) * Board::Grid;
+}
+
+void Canvas::rebuildKeepingView(const QPointF& shift)
+{
+    const int horizontal = horizontalScrollBar()->value();
+    const int vertical = verticalScrollBar()->value();
+    rebuild();
+    updateSceneRect();
+    horizontalScrollBar()->setValue(horizontal + qRound(shift.x() * transform().m11()));
+    verticalScrollBar()->setValue(vertical + qRound(shift.y() * transform().m22()));
 }
 
 void Canvas::finishBoardResize()
 {
-    activeResize = ResizeEdge::None;
-    resizedWireEnds.clear();
+    activeResize = NoEdge;
     updateCursor();
 }
 
@@ -669,6 +754,7 @@ void Canvas::startPortDrag(PortItem* port)
 {
     notifyBeforeChange();
     draggedPort = port;
+    portDragMoved = false;
     wiresBeforeCarry = project.wires;
     reroutedChains.clear();
     for (WireItem* wire : wiresEndingAt(port->pinItem()->scenePos()))
@@ -681,12 +767,14 @@ void Canvas::movePortTo(double sceneY)
     const QPointF before = draggedPort->pos();
     draggedPort->setPos(QPointF(before.x(), sceneY - Board::PortHeight / 2));
     if (draggedPort->pos() == before) return;
+    portDragMoved = true;
     rerouteChains();
     graphicsScene->update();
 }
 
 void Canvas::finishPortDrag()
 {
+    if (draggedPort && !portDragMoved) notifyChangeCancelled();
     draggedPort = nullptr;
     reroutedChains.clear();
     updateCursor();
@@ -705,14 +793,34 @@ std::optional<PinType> Canvas::portStripAt(const QPoint& viewPosition) const
 void Canvas::showPortMenu(PinType side, const QPoint& viewPosition)
 {
     const QString sideName = side == PinType::Input ? "input" : "output";
+    PortItem* port = movablePortAt(viewPosition);
     QMenu menu(this);
+    QAction* rename = port ? menu.addAction("Rename pin...") : nullptr;
+    if (rename) menu.addSeparator();
     QAction* add = menu.addAction("Add " + sideName + " pin");
     QAction* remove = menu.addAction("Remove " + sideName + " pin");
     remove->setEnabled(project.portCount(side) > BoardLayout::MinimumPortCount);
 
     QAction* chosen = menu.exec(viewport()->mapToGlobal(viewPosition));
-    if (chosen == add) changePorts([this, side]() { return project.addPort(side); });
+    if (rename && chosen == rename) renamePort(port);
+    else if (chosen == add) changePorts([this, side]() { return project.addPort(side); });
     else if (chosen == remove) changePorts([this, side]() { return project.removePort(side); });
+}
+
+void Canvas::renamePort(PortItem* port)
+{
+    const int portIndex = port->index();
+    const QString current = QString::fromStdString(project.ports[portIndex].name);
+    bool accepted = false;
+    const QString entered = QInputDialog::getText(this, "Rename pin", "Pin name:", QLineEdit::Normal, current, &accepted).trimmed();
+    if (!accepted || entered.isEmpty() || entered == current) return;
+
+    if (project.hasPortNamed(entered.toStdString()))
+    {
+        QMessageBox::warning(this, "Name taken", "Another pin is already named " + entered + ".");
+        return;
+    }
+    changePorts([this, portIndex, entered]() { return project.renamePort(portIndex, entered.toStdString()); });
 }
 
 void Canvas::changePorts(const std::function<bool()>& change)
@@ -790,9 +898,9 @@ void Canvas::mousePressEvent(QMouseEvent* event)
 
     if (canResizeBoard())
     {
-        if (const ResizeEdge edge = resizeEdgeAt(event->pos()); edge != ResizeEdge::None)
+        if (const int edges = resizeEdgesAt(event->pos()); edges != NoEdge)
         {
-            startBoardResize(edge);
+            startBoardResize(edges);
             return;
         }
         if (PortItem* port = movablePortAt(event->pos()))
@@ -865,7 +973,7 @@ void Canvas::mouseMoveEvent(QMouseEvent* event)
 {
     const QPointF scenePosition = mapToScene(event->pos());
 
-    if (activeResize != ResizeEdge::None)
+    if (activeResize != NoEdge)
         resizeBoardTo(scenePosition);
     else if (draggedPort)
         movePortTo(scenePosition.y());
@@ -896,8 +1004,8 @@ void Canvas::mouseMoveEvent(QMouseEvent* event)
         moveGhost(scenePosition);
     else
     {
-        const ResizeEdge edge = canResizeBoard() ? resizeEdgeAt(event->pos()) : ResizeEdge::None;
-        if (edge != ResizeEdge::None) viewport()->setCursor(cursorFor(edge));
+        const int edges = canResizeBoard() ? resizeEdgesAt(event->pos()) : NoEdge;
+        if (edges != NoEdge) viewport()->setCursor(cursorFor(edges));
         else if (canResizeBoard() && movablePortAt(event->pos())) viewport()->setCursor(Qt::SizeVerCursor);
         else updateCursor();
         QGraphicsView::mouseMoveEvent(event);
@@ -906,7 +1014,7 @@ void Canvas::mouseMoveEvent(QMouseEvent* event)
 
 void Canvas::mouseReleaseEvent(QMouseEvent* event)
 {
-    if (activeResize != ResizeEdge::None && event->button() == Qt::LeftButton)
+    if (activeResize != NoEdge && event->button() == Qt::LeftButton)
         finishBoardResize();
     else if (draggedPort && event->button() == Qt::LeftButton)
         finishPortDrag();
@@ -937,6 +1045,13 @@ void Canvas::mouseReleaseEvent(QMouseEvent* event)
 void Canvas::mouseDoubleClickEvent(QMouseEvent* event)
 {
     if (event->button() == Qt::LeftButton && !drawingWire() && openModuleAt(event->pos())) return;
+    if (event->button() == Qt::LeftButton && !drawingWire() && !pinAt(event->pos()))
+        if (PortItem* port = movablePortAt(event->pos()))
+        {
+            finishPortDrag();
+            renamePort(port);
+            return;
+        }
 
     if (tool == Tool::Wire && event->button() == Qt::LeftButton && drawingWire())
     {
@@ -1927,6 +2042,21 @@ void Canvas::deleteSelection()
     for (WireItem* wire : selectedWires) deleteWire(wire);
     for (GateItem* gate : selectedGates) deleteGate(gate);
     graphicsScene->update();
+}
+
+int Canvas::placeGateNearCursor(const std::string& definitionId)
+{
+    const Definition* definition = project.findDefinition(definitionId);
+    if (!definition) return -1;
+
+    const QPoint cursor = viewport()->mapFromGlobal(QCursor::pos());
+    const QPoint anchor = viewport()->rect().contains(cursor) ? cursor : viewport()->rect().center();
+    const QSizeF size(definition->symbol.width, definition->symbol.height);
+    const QPointF corner = mapToScene(anchor) - QPointF(size.width() / 2, size.height() / 2);
+
+    cancelCurrentAction();
+    addGateAt(definitionId, constrainGatePosition(corner, size, project));
+    return static_cast<int>(project.instances.size()) - 1;
 }
 
 QPointF Canvas::pastePosition() const

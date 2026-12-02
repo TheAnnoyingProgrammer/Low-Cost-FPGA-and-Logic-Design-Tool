@@ -1,15 +1,23 @@
 #include "00_MenuBar.h"
 #include <QAction>
 #include <QCloseEvent>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFormLayout>
 #include <QKeySequence>
+#include <QLineEdit>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QPushButton>
+#include <QSpinBox>
 #include <QStandardPaths>
 #include <functional>
 #include <memory>
+#include <optional>
+#include "01_FrontEnd/00_MainWindow/01_Workspace.h"
 #include "01_FrontEnd/02_Canvas/00_Canvas.h"
 #include "02_BackEnd/01_VerilogProcessing/00_Pipeline.h"
 #include "02_BackEnd/04_JSONStructure/03_ProjectFile.h"
@@ -17,17 +25,31 @@
 namespace
 {
 const QString applicationTitle = "BuddyBoard IDE";
-const QString projectFileFilter = "BuddyBoard Project (*.bbproj)";
 const QString projectExtension = ".bbproj";
+const QString moduleExtension = ".bbmod";
+const QString projectFileFilter = "BuddyBoard Project (*.bbproj)";
+const QString moduleFileFilter = "BuddyBoard Module (*.bbmod)";
+const QString anyFileFilter = "BuddyBoard Files (*.bbproj *.bbmod)";
+const QString defaultModuleName = "Module";
+const int defaultModuleInputs = 2;
+const int defaultModuleOutputs = 1;
+const int maximumModulePins = 64;
+
+struct ModuleSpec
+{
+    QString name;
+    int inputCount;
+    int outputCount;
+};
 
 struct FileState
 {
-    Project& project;
-    Canvas* canvas;
+    Workspace& workspace;
     Pipeline& pipeline;
     QWidget* window;
-    std::string savedSnapshot;
     QString lastDirectory;
+    std::string savedSnapshot;
+    QAction* saveModuleAction = nullptr;
 };
 
 std::string snapshotOf(const Project& project)
@@ -35,19 +57,26 @@ std::string snapshotOf(const Project& project)
     return projectToJson(project).dump();
 }
 
-bool isModified(const FileState& state)
+bool isModified(FileState& state)
 {
-    return snapshotOf(state.project) != state.savedSnapshot;
+    state.workspace.commitLevels();
+    return snapshotOf(state.workspace.mainProject()) != state.savedSnapshot;
 }
 
 void markSaved(FileState& state)
 {
-    state.savedSnapshot = snapshotOf(state.project);
+    state.savedSnapshot = snapshotOf(state.workspace.mainProject());
 }
 
-void updateWindowTitle(FileState& state)
+bool isModule(const Project& project)
 {
-    state.window->setWindowTitle(QString::fromStdString(state.project.name) + " - " + applicationTitle);
+    return project.kind == DocumentKind::Module;
+}
+
+void updateWindowState(FileState& state)
+{
+    state.window->setWindowTitle(QString::fromStdString(state.workspace.location()) + " - " + applicationTitle);
+    if (state.saveModuleAction) state.saveModuleAction->setEnabled(state.workspace.isInsideModule());
 }
 
 QString startingDirectory(const FileState& state)
@@ -56,50 +85,68 @@ QString startingDirectory(const FileState& state)
     return QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
 }
 
-QString withProjectExtension(const QString& path)
+QString withExtension(const QString& path, const QString& extension)
 {
-    return path.endsWith(projectExtension, Qt::CaseInsensitive) ? path : path + projectExtension;
+    return path.endsWith(extension, Qt::CaseInsensitive) ? path : path + extension;
 }
 
-void showProjectReplaced(FileState& state)
+void rememberDirectory(FileState& state, const QString& path)
 {
-    state.pipeline.reset();
-    state.canvas->projectReplaced();
-    markSaved(state);
-    updateWindowTitle(state);
+    state.lastDirectory = QFileInfo(path).absolutePath();
 }
 
 bool writeProjectTo(FileState& state, const QString& path)
 {
-    const QFileInfo file(path);
-    const std::string previousName = state.project.name;
-    state.project.name = file.completeBaseName().toStdString();
+    state.workspace.commitLevels();
+    Project& project = state.workspace.mainProject();
+    const std::string previousName = project.name;
+    project.name = QFileInfo(path).completeBaseName().toStdString();
 
-    if (!saveProject(state.project, path.toStdString()))
+    if (!saveProject(project, path.toStdString()))
     {
-        state.project.name = previousName;
+        project.name = previousName;
         QMessageBox::critical(state.window, "Save failed", "Could not write " + path);
         return false;
     }
 
-    state.lastDirectory = file.absolutePath();
+    rememberDirectory(state, path);
     markSaved(state);
-    updateWindowTitle(state);
+    updateWindowState(state);
     return true;
 }
 
 bool saveProjectAs(FileState& state)
 {
-    const QString suggestedPath = startingDirectory(state) + "/" + QString::fromStdString(state.project.name) + projectExtension;
+    const QString suggestedPath = startingDirectory(state) + "/"
+                                  + QString::fromStdString(state.workspace.mainProject().name) + projectExtension;
     const QString path = QFileDialog::getSaveFileName(state.window, "Save Project As", suggestedPath, projectFileFilter);
     if (path.isEmpty()) return false;
-    return writeProjectTo(state, withProjectExtension(path));
+    return writeProjectTo(state, withExtension(path, projectExtension));
 }
 
 bool saveCurrentProject(FileState& state)
 {
-    if (state.project.filePath.empty()) return saveProjectAs(state);
-    return writeProjectTo(state, QString::fromStdString(state.project.filePath));
+    const std::string& path = state.workspace.mainProject().filePath;
+    if (path.empty()) return saveProjectAs(state);
+    return writeProjectTo(state, QString::fromStdString(path));
+}
+
+void saveModuleAs(FileState& state)
+{
+    if (!state.workspace.isInsideModule()) return;
+    state.workspace.commitLevels();
+    Project& module = state.workspace.currentProject();
+    const QString suggestedPath = startingDirectory(state) + "/" + QString::fromStdString(module.name) + moduleExtension;
+    const QString path = QFileDialog::getSaveFileName(state.window, "Save Module As", suggestedPath, moduleFileFilter);
+    if (path.isEmpty()) return;
+
+    const QString target = withExtension(path, moduleExtension);
+    if (!saveProject(module, target.toStdString()))
+    {
+        QMessageBox::critical(state.window, "Save failed", "Could not write " + target);
+        return;
+    }
+    rememberDirectory(state, target);
 }
 
 bool confirmDiscardChanges(FileState& state)
@@ -108,35 +155,130 @@ bool confirmDiscardChanges(FileState& state)
 
     const QMessageBox::StandardButton choice = QMessageBox::warning(
         state.window, "Unsaved changes",
-        "Save changes to " + QString::fromStdString(state.project.name) + "?",
+        "Save changes to " + QString::fromStdString(state.workspace.mainProject().name) + "?",
         QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Save);
 
     if (choice == QMessageBox::Save) return saveCurrentProject(state);
     return choice == QMessageBox::Discard;
 }
 
+void showReplacedProject(FileState& state)
+{
+    state.pipeline.reset();
+    state.workspace.mainCanvas()->projectReplaced();
+    markSaved(state);
+    state.workspace.notifyCurrentChanged();
+}
+
 void newProject(FileState& state)
 {
     if (!confirmDiscardChanges(state)) return;
-    resetProject(state.project);
-    showProjectReplaced(state);
+    state.workspace.dropModuleLevels();
+    resetProject(state.workspace.mainProject());
+    showReplacedProject(state);
 }
 
-void openProject(FileState& state)
+std::optional<ModuleSpec> askForModuleSpec(QWidget* parent)
 {
-    if (!confirmDiscardChanges(state)) return;
+    QDialog dialog(parent);
+    dialog.setWindowTitle("New Module");
+    auto* form = new QFormLayout(&dialog);
 
-    const QString path = QFileDialog::getOpenFileName(state.window, "Open Project", startingDirectory(state), projectFileFilter);
-    if (path.isEmpty()) return;
+    auto* name = new QLineEdit(defaultModuleName, &dialog);
+    auto* inputs = new QSpinBox(&dialog);
+    inputs->setRange(BoardLayout::MinimumPortCount, maximumModulePins);
+    inputs->setValue(defaultModuleInputs);
+    auto* outputs = new QSpinBox(&dialog);
+    outputs->setRange(BoardLayout::MinimumPortCount, maximumModulePins);
+    outputs->setValue(defaultModuleOutputs);
 
-    if (!loadProject(state.project, path.toStdString()))
+    form->addRow("Module name", name);
+    form->addRow("Inputs", inputs);
+    form->addRow("Outputs", outputs);
+
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    form->addRow(buttons);
+    QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    QObject::connect(name, &QLineEdit::textChanged, &dialog, [buttons](const QString& text) {
+        buttons->button(QDialogButtonBox::Ok)->setEnabled(!text.trimmed().isEmpty());
+    });
+
+    if (dialog.exec() != QDialog::Accepted) return std::nullopt;
+    return ModuleSpec{ name->text().trimmed(), inputs->value(), outputs->value() };
+}
+
+void placeAndEnterModule(FileState& state, const std::string& moduleName)
+{
+    const int instanceIndex = state.workspace.currentCanvas()->placeGateNearCursor(modulesLibraryName + ":" + moduleName);
+    if (instanceIndex >= 0) state.workspace.enterModule(instanceIndex);
+}
+
+void newModule(FileState& state)
+{
+    const std::optional<ModuleSpec> spec = askForModuleSpec(state.window);
+    if (!spec) return;
+
+    Project& current = state.workspace.currentProject();
+    const std::string name = spec->name.toStdString();
+    if (current.findDefinition(modulesLibraryName + ":" + name) || name == current.name)
+    {
+        QMessageBox::warning(state.window, "Name taken", "A module named " + spec->name + " already exists.");
+        return;
+    }
+
+    current.storeModule(Project::makeModule(name, spec->inputCount, spec->outputCount).toModuleDefinition());
+    placeAndEnterModule(state, name);
+}
+
+void openModuleFile(FileState& state, const QString& path, const std::string& moduleName)
+{
+    if (!importModule(state.workspace.currentProject(), path.toStdString()))
     {
         QMessageBox::critical(state.window, "Open failed", "Could not open " + path);
         return;
     }
+    placeAndEnterModule(state, moduleName);
+}
 
-    state.lastDirectory = QFileInfo(path).absolutePath();
-    showProjectReplaced(state);
+void openProjectFile(FileState& state, const QString& path)
+{
+    if (!confirmDiscardChanges(state)) return;
+    state.workspace.dropModuleLevels();
+
+    if (!loadProject(state.workspace.mainProject(), path.toStdString()))
+    {
+        QMessageBox::critical(state.window, "Open failed", "Could not open " + path);
+        return;
+    }
+    showReplacedProject(state);
+}
+
+void openFile(FileState& state)
+{
+    const QString path = QFileDialog::getOpenFileName(state.window, "Open", startingDirectory(state),
+                                                      anyFileFilter + ";;" + projectFileFilter + ";;" + moduleFileFilter);
+    if (path.isEmpty()) return;
+    rememberDirectory(state, path);
+
+    Project peek;
+    if (loadProject(peek, path.toStdString()) && isModule(peek)) openModuleFile(state, path, peek.name);
+    else openProjectFile(state, path);
+}
+
+void importModuleFile(FileState& state)
+{
+    const QString path = QFileDialog::getOpenFileName(state.window, "Import Module", startingDirectory(state), moduleFileFilter);
+    if (path.isEmpty()) return;
+    rememberDirectory(state, path);
+
+    if (!importModule(state.workspace.currentProject(), path.toStdString()))
+    {
+        QMessageBox::critical(state.window, "Import failed", "Could not import " + path);
+        return;
+    }
+    state.workspace.currentCanvas()->rebuild();
+    state.workspace.notifyCurrentChanged();
 }
 
 class CloseGuard : public QObject
@@ -169,18 +311,25 @@ QAction* addFileAction(QMenu* menu, const QString& text, const QKeySequence& sho
 }
 }
 
-void buildFileMenu(QMenuBar* menuBar, Project& project, Canvas* canvas, Pipeline& pipeline)
+void buildFileMenu(QMenuBar* menuBar, Workspace& workspace, Pipeline& pipeline)
 {
-    auto state = std::make_shared<FileState>(FileState{ project, canvas, pipeline, menuBar->window(), {}, {} });
+    auto state = std::make_shared<FileState>(FileState{ workspace, pipeline, menuBar->window(), {}, {} });
     markSaved(*state);
-    updateWindowTitle(*state);
     new CloseGuard(state);
 
     QMenu* menu = menuBar->addMenu("File");
-    addFileAction(menu, "New", QKeySequence::New, [state]() { newProject(*state); });
-    addFileAction(menu, "Open", QKeySequence::Open, [state]() { openProject(*state); });
-    addFileAction(menu, "Save", QKeySequence::Save, [state]() { saveCurrentProject(*state); });
-    addFileAction(menu, "Save As", QKeySequence::SaveAs, [state]() { saveProjectAs(*state); });
+    addFileAction(menu, "New Project", QKeySequence::New, [state]() { newProject(*state); });
+    addFileAction(menu, "New Module...", QKeySequence("Ctrl+Shift+N"), [state]() { newModule(*state); });
+    addFileAction(menu, "Open...", QKeySequence::Open, [state]() { openFile(*state); });
+    addFileAction(menu, "Import Module...", QKeySequence("Ctrl+I"), [state]() { importModuleFile(*state); });
+    menu->addSeparator();
+    addFileAction(menu, "Save Project", QKeySequence::Save, [state]() { saveCurrentProject(*state); });
+    addFileAction(menu, "Save Project As...", QKeySequence::SaveAs, [state]() { saveProjectAs(*state); });
+    state->saveModuleAction = addFileAction(menu, "Save Module As...", QKeySequence("Ctrl+Alt+S"),
+                                            [state]() { saveModuleAs(*state); });
     menu->addSeparator();
     addFileAction(menu, "Exit", QKeySequence::Quit, [state]() { state->window->close(); });
+
+    workspace.onCurrentChanged([state]() { updateWindowState(*state); });
+    updateWindowState(*state);
 }

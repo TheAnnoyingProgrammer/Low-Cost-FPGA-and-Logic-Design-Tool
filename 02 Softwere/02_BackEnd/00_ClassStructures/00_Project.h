@@ -21,7 +21,7 @@ public:
     std::string filePath;
     DocumentKind kind = DocumentKind::Project;
     double boardWidth = BoardLayout::ProjectWidth;
-    double moduleHeight = 0.0;
+    double storedHeight = 0.0;
 
     std::vector<std::string> libraryPaths;
     std::map<std::string, Library> libraries;
@@ -39,11 +39,12 @@ public:
     double boardHeight() const;
     double minimumBoardWidth() const;
     double minimumBoardHeight() const;
-    bool hasResizableHeight() const;
     int portCount(PinType direction) const;
     void setDefaultPorts(int inputCount, int outputCount);
     bool addPort(PinType direction);
     bool removePort(PinType direction);
+    bool renamePort(int portIndex, const std::string& newName);
+    bool hasPortNamed(const std::string& portName) const;
     void layoutPorts();
 
     Definition toModuleDefinition() const;

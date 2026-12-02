@@ -2,10 +2,11 @@
 #define MAINWINDOW_H
 
 #include <QMainWindow>
+#include <memory>
 #include "02_BackEnd/00_ClassStructures/00_Project.h"
 #include "02_BackEnd/01_VerilogProcessing/00_Pipeline.h"
 
-class Canvas;
+class Workspace;
 
 class MainWindow : public QMainWindow
 {
@@ -17,7 +18,7 @@ public:
 
 private:
     Project project;
-    Canvas* canvas;
+    std::unique_ptr<Workspace> workspace;
     Pipeline pipeline;
 };
 

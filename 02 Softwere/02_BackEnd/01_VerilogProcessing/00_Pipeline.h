@@ -34,12 +34,14 @@ public:
     void reset();
 
     void onStatusChanged(StatusChanged callback);
+    void onBeforeRun(StatusChanged callback);
 
 private:
     const Project& project;
     QWidget* window;
     std::vector<StageStatus> statuses;
     std::vector<StatusChanged> statusChangedCallbacks;
+    StatusChanged beforeRun;
 
     void startStage(int stageIndex);
     void finishStage(int stageIndex, bool succeeded, const QString& output, const StageFinished& onFinished);

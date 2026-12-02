@@ -51,17 +51,36 @@ std::string lowercase(std::string text)
     return text;
 }
 
-std::string unconnectedNetName(const Instance& instance, const Pin& pin)
+std::string identifier(const std::string& text)
 {
-    return instance.name + "_" + pin.name;
+    return moduleName(text);
 }
 
-int countPorts(const Project& project, PinType direction)
+std::string unconnectedNetName(const Instance& instance, const Pin& pin)
+{
+    return identifier(instance.name + "_" + pin.name);
+}
+
+struct Circuit
+{
+    std::string name;
+    const std::vector<Instance>& instances;
+    const std::vector<Wire>& wires;
+    const std::vector<Port>& ports;
+    bool isTop;
+};
+
+int countPorts(const Circuit& circuit, PinType direction)
 {
     int count = 0;
-    for (const Port& port : project.ports)
+    for (const Port& port : circuit.ports)
         if (port.direction == direction) ++count;
     return count;
+}
+
+std::string portReference(const Circuit& circuit, const Port& port)
+{
+    return circuit.isTop ? port.name : identifier(port.name);
 }
 
 std::map<PinKey, const Node*> mapEndpointsToNodes(const std::vector<Node>& nodes)
@@ -79,38 +98,51 @@ const Node* findNode(const std::map<PinKey, const Node*>& nodeOf, const std::str
     return found == nodeOf.end() ? nullptr : found->second;
 }
 
-void collectNodeWarnings(const std::vector<Node>& nodes, std::vector<std::string>& warnings)
+void collectNodeWarnings(const std::vector<Node>& nodes, const std::string& prefix, std::vector<std::string>& warnings)
 {
     for (const Node& node : nodes)
     {
         const std::vector<Endpoint> drivers = node.drivers();
         if (drivers.size() > 1)
         {
-            std::string message = node.name + " has " + std::to_string(drivers.size()) + " drivers:";
+            std::string message = prefix + node.name + " has " + std::to_string(drivers.size()) + " drivers:";
             for (const Endpoint& driver : drivers) message += " " + driver.label();
             warnings.push_back(message);
         }
         if (!drivers.empty()) continue;
         for (const Endpoint& endpoint : node.endpoints)
-            warnings.push_back(endpoint.label() + " is on " + node.name + ", which has no driver");
+            warnings.push_back(prefix + endpoint.label() + " is on " + node.name + ", which has no driver");
     }
 }
 
-void writeHeader(std::ostringstream& out, const Project& project)
+void writeTopHeader(std::ostringstream& out, const Circuit& circuit)
 {
-    out << "module " << moduleName(project.name) << " (\n"
-        << indent << "input  wire [" << countPorts(project, PinType::Input) - 1 << ":0] X,\n"
-        << indent << "output wire [" << countPorts(project, PinType::Output) - 1 << ":0] Y\n"
+    out << "module " << circuit.name << " (\n"
+        << indent << "input  wire [" << countPorts(circuit, PinType::Input) - 1 << ":0] X,\n"
+        << indent << "output wire [" << countPorts(circuit, PinType::Output) - 1 << ":0] Y\n"
         << ");\n\n";
 }
 
-void writeNetDeclarations(std::ostringstream& out, const Project& project, const std::vector<Node>& nodes,
+void writeModuleHeader(std::ostringstream& out, const Circuit& circuit)
+{
+    out << "module " << circuit.name << " (\n";
+    std::string separator;
+    for (const Port& port : circuit.ports)
+    {
+        out << separator << indent << (port.direction == PinType::Input ? "input  wire " : "output wire ")
+        << portReference(circuit, port);
+        separator = ",\n";
+    }
+    out << "\n);\n\n";
+}
+
+void writeNetDeclarations(std::ostringstream& out, const Circuit& circuit, const std::vector<Node>& nodes,
                           const std::map<PinKey, const Node*>& nodeOf)
 {
     for (const Node& node : nodes)
         out << indent << "wire " << node.name << ";\n";
-    for (const Instance& instance : project.instances)
-        if (instance.definition && instance.definition->isBuiltIn())
+    for (const Instance& instance : circuit.instances)
+        if (instance.definition && (instance.definition->isBuiltIn() || instance.definition->isModule()))
             for (const Pin& pin : instance.definition->pins)
                 if (!findNode(nodeOf, instance.name, pin.name))
                     out << indent << "wire " << unconnectedNetName(instance, pin) << ";\n";
@@ -118,66 +150,106 @@ void writeNetDeclarations(std::ostringstream& out, const Project& project, const
 }
 
 std::string netFor(const Instance& instance, const Pin& pin, const std::map<PinKey, const Node*>& nodeOf,
-                   std::vector<std::string>& warnings)
+                   const std::string& prefix, std::vector<std::string>& warnings)
 {
     if (const Node* node = findNode(nodeOf, instance.name, pin.name)) return node->name;
-    warnings.push_back(instance.name + "." + pin.name + " is not connected");
+    warnings.push_back(prefix + instance.name + "." + pin.name + " is not connected");
     return unconnectedNetName(instance, pin);
 }
 
 void writeGate(std::ostringstream& out, const Instance& instance, const std::map<PinKey, const Node*>& nodeOf,
-               std::vector<std::string>& warnings)
+               const std::string& prefix, std::vector<std::string>& warnings)
 {
     std::vector<std::string> outputs;
     std::vector<std::string> inputs;
     for (const Pin& pin : instance.definition->pins)
-        (pin.type == PinType::Output ? outputs : inputs).push_back(netFor(instance, pin, nodeOf, warnings));
+        (pin.type == PinType::Output ? outputs : inputs).push_back(netFor(instance, pin, nodeOf, prefix, warnings));
 
-    out << indent << lowercase(toString(*instance.definition->gateType)) << " " << instance.name << " (";
+    out << indent << lowercase(toString(*instance.definition->gateType)) << " " << identifier(instance.name) << " (";
     std::string separator;
     for (const std::string& net : outputs) { out << separator << net; separator = ", "; }
     for (const std::string& net : inputs) { out << separator << net; separator = ", "; }
     out << ");\n";
 }
 
-void writeGates(std::ostringstream& out, const Project& project, const std::map<PinKey, const Node*>& nodeOf,
-                std::vector<std::string>& warnings)
+void writeModuleInstance(std::ostringstream& out, const Instance& instance, const std::map<PinKey, const Node*>& nodeOf,
+                         const std::string& prefix, std::vector<std::string>& warnings)
 {
-    for (const Instance& instance : project.instances)
+    out << indent << moduleName(instance.definition->name) << " " << identifier(instance.name) << " (";
+    std::string separator;
+    for (const Pin& pin : instance.definition->pins)
+    {
+        out << separator << "." << identifier(pin.name) << "(" << netFor(instance, pin, nodeOf, prefix, warnings) << ")";
+        separator = ", ";
+    }
+    out << ");\n";
+}
+
+void writeInstances(std::ostringstream& out, const Circuit& circuit, const std::map<PinKey, const Node*>& nodeOf,
+                    const std::string& prefix, std::vector<std::string>& warnings)
+{
+    for (const Instance& instance : circuit.instances)
     {
         if (!instance.definition) continue;
-        if (instance.definition->isBuiltIn()) writeGate(out, instance, nodeOf, warnings);
-        else warnings.push_back(instance.name + " skipped: custom components are not supported yet");
+        if (instance.definition->isBuiltIn()) writeGate(out, instance, nodeOf, prefix, warnings);
+        else if (instance.definition->isModule()) writeModuleInstance(out, instance, nodeOf, prefix, warnings);
+        else warnings.push_back(prefix + instance.name + " skipped: component has no pins");
     }
     out << "\n";
 }
 
-void writePortAssignments(std::ostringstream& out, const Project& project, const std::map<PinKey, const Node*>& nodeOf)
+void writePortAssignments(std::ostringstream& out, const Circuit& circuit, const std::map<PinKey, const Node*>& nodeOf)
 {
-    for (const Port& port : project.ports)
+    for (const Port& port : circuit.ports)
     {
         const Node* node = findNode(nodeOf, port.name, "");
         if (!node) continue;
-        if (port.direction == PinType::Input) out << indent << "assign " << node->name << " = " << port.name << ";\n";
-        else out << indent << "assign " << port.name << " = " << node->name << ";\n";
+        if (port.direction == PinType::Input) out << indent << "assign " << node->name << " = " << portReference(circuit, port) << ";\n";
+        else out << indent << "assign " << portReference(circuit, port) << " = " << node->name << ";\n";
+    }
+}
+
+std::string generateCircuit(const Circuit& circuit, std::vector<std::string>& warnings)
+{
+    const std::vector<Node> nodes = Node::buildAll(circuit.instances, circuit.wires, circuit.ports);
+    const std::map<PinKey, const Node*> nodeOf = mapEndpointsToNodes(nodes);
+    const std::string prefix = circuit.isTop ? "" : circuit.name + ": ";
+
+    std::ostringstream out;
+    if (circuit.isTop) writeTopHeader(out, circuit);
+    else writeModuleHeader(out, circuit);
+    writeNetDeclarations(out, circuit, nodes, nodeOf);
+    writeInstances(out, circuit, nodeOf, prefix, warnings);
+    writePortAssignments(out, circuit, nodeOf);
+    out << "\nendmodule\n\n";
+
+    collectNodeWarnings(nodes, prefix, warnings);
+    return out.str();
+}
+
+void collectUsedModules(const std::vector<Instance>& instances, std::vector<const Definition*>& ordered)
+{
+    for (const Instance& instance : instances)
+    {
+        const Definition* definition = instance.definition;
+        if (!definition || !definition->isModule()) continue;
+        if (std::find(ordered.begin(), ordered.end(), definition) != ordered.end()) continue;
+        collectUsedModules(definition->instances, ordered);
+        if (std::find(ordered.begin(), ordered.end(), definition) == ordered.end()) ordered.push_back(definition);
     }
 }
 
 VerilogResult generateVerilog(const Project& project)
 {
     VerilogResult result;
-    const std::vector<Node> nodes = Node::buildAll(project);
-    const std::map<PinKey, const Node*> nodeOf = mapEndpointsToNodes(nodes);
+    std::vector<const Definition*> modules;
+    collectUsedModules(project.instances, modules);
 
-    std::ostringstream out;
-    writeHeader(out, project);
-    writeNetDeclarations(out, project, nodes, nodeOf);
-    writeGates(out, project, nodeOf, result.warnings);
-    writePortAssignments(out, project, nodeOf);
-    out << "\nendmodule\n";
-
-    collectNodeWarnings(nodes, result.warnings);
-    result.code = out.str();
+    for (const Definition* module : modules)
+        result.code += generateCircuit({ moduleName(module->name), module->instances, module->wires, module->ports, false },
+                                       result.warnings);
+    result.code += generateCircuit({ moduleName(project.name), project.instances, project.wires, project.ports, true },
+                                   result.warnings);
     return result;
 }
 
@@ -372,6 +444,7 @@ bool Pipeline::canRun(int stageIndex) const
 void Pipeline::runStage(int stageIndex, StageFinished onFinished)
 {
     if (!canRun(stageIndex)) return;
+    if (stageIndex == 0 && beforeRun) beforeRun();
     startStage(stageIndex);
     if (stageIndex == 0) runVerilogStage(onFinished);
     else runToolStage(stageIndex, onFinished);
@@ -386,6 +459,11 @@ void Pipeline::reset()
 {
     std::fill(statuses.begin(), statuses.end(), StageStatus::Pending);
     notifyStatusChanged();
+}
+
+void Pipeline::onBeforeRun(StatusChanged callback)
+{
+    beforeRun = std::move(callback);
 }
 
 void Pipeline::onStatusChanged(StatusChanged callback)

@@ -45,17 +45,17 @@ WireGroups groupConnectedWires(const std::vector<Wire>& wires)
     return groups;
 }
 
-std::vector<Terminal> collectTerminals(const Project& project)
+std::vector<Terminal> collectTerminals(const std::vector<Instance>& instances, const std::vector<Port>& ports)
 {
     std::vector<Terminal> terminals;
-    for (const Instance& instance : project.instances)
+    for (const Instance& instance : instances)
     {
         if (!instance.definition) continue;
         for (const Pin& pin : instance.definition->pins)
             terminals.push_back({ { EndpointKind::GatePin, instance.name, pin.name, pin.type },
-                                  instance.position + pin.offset });
+                                 instance.position + pin.offset });
     }
-    for (const Port& port : project.ports)
+    for (const Port& port : ports)
         terminals.push_back({ { EndpointKind::BoardPort, port.name, "", port.direction }, port.position });
     return terminals;
 }
@@ -89,7 +89,12 @@ std::vector<Endpoint> Node::drivers() const
 
 std::vector<Node> Node::buildAll(const Project& project)
 {
-    const std::vector<Wire>& wires = project.wires;
+    return buildAll(project.instances, project.wires, project.ports);
+}
+
+std::vector<Node> Node::buildAll(const std::vector<Instance>& instances, const std::vector<Wire>& wires,
+                                 const std::vector<Port>& ports)
+{
     WireGroups groups = groupConnectedWires(wires);
 
     std::vector<Node> nodes;
@@ -106,7 +111,7 @@ std::vector<Node> Node::buildAll(const Project& project)
         nodes[nodeIndex].wireIndices.push_back(i);
     }
 
-    for (const Terminal& terminal : collectTerminals(project))
+    for (const Terminal& terminal : collectTerminals(instances, ports))
     {
         const int wireIndex = wireEndingAt(wires, terminal.position);
         if (wireIndex >= 0) nodes[nodeOfRoot[groups.root(wireIndex)]].endpoints.push_back(terminal.endpoint);

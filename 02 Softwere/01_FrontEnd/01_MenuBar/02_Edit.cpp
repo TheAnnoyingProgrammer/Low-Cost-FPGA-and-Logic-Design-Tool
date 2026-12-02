@@ -22,7 +22,7 @@ struct Snapshot
     std::vector<Wire> wires;
     std::vector<Port> ports;
     double boardWidth;
-    double moduleHeight;
+    double storedHeight;
 };
 
 struct ClipboardGate
@@ -97,7 +97,7 @@ void updateActionStates(EditState& state)
 
 Snapshot takeSnapshot(const Project& project)
 {
-    return { project.instances, project.wires, project.ports, project.boardWidth, project.moduleHeight };
+    return { project.instances, project.wires, project.ports, project.boardWidth, project.storedHeight };
 }
 
 void restoreSnapshot(EditState& state, const Snapshot& snapshot)
@@ -106,7 +106,7 @@ void restoreSnapshot(EditState& state, const Snapshot& snapshot)
     state.project.wires = snapshot.wires;
     state.project.ports = snapshot.ports;
     state.project.boardWidth = snapshot.boardWidth;
-    state.project.moduleHeight = snapshot.moduleHeight;
+    state.project.storedHeight = snapshot.storedHeight;
     state.canvas->rebuild();
 }
 

@@ -77,6 +77,7 @@ public:
     void deleteSelection();
     void carrySelection(const QPointF& anchor);
     QPointF pastePosition() const;
+    int placeGateNearCursor(const std::string& definitionId);
 
     static QPointF snapToGrid(const QPointF& point);
     static QPointF constrainGatePosition(const QPointF& position, const QSizeF& size, const Project& project);
@@ -101,15 +102,30 @@ private:
     void updateSceneRect();
     bool openModuleAt(const QPoint& viewPosition);
     bool canResizeBoard() const;
-    enum class ResizeEdge { None, Right, Bottom, Corner };
-    ResizeEdge resizeEdgeAt(const QPoint& viewPosition) const;
-    static Qt::CursorShape cursorFor(ResizeEdge edge);
-    double contentRightEdge() const;
-    double contentBottomEdge() const;
-    void startBoardResize(ResizeEdge edge);
+    enum ResizeEdges { NoEdge = 0, LeftEdge = 1, RightEdge = 2, TopEdge = 4, BottomEdge = 8 };
+    struct ContentBounds
+    {
+        double left;
+        double top;
+        double right;
+        double bottom;
+    };
+    int resizeEdgesAt(const QPoint& viewPosition) const;
+    static Qt::CursorShape cursorFor(int edges);
+    ContentBounds contentBounds() const;
+    bool isPortPosition(Point point) const;
+    bool isInputPortPosition(Point point) const;
+    bool isOutputPortPosition(Point point) const;
+    double firstPortY() const;
+    static double snapUp(double value);
+    static double snapDown(double value);
+    void startBoardResize(int edges);
     void resizeBoardTo(const QPointF& scenePosition);
-    void resizeWidthTo(double sceneX);
-    void resizeHeightTo(double sceneY);
+    void moveRightEdgeTo(double sceneX);
+    void moveBottomEdgeTo(double sceneY);
+    void moveLeftEdgeTo(double sceneX);
+    void moveTopEdgeTo(double sceneY);
+    void rebuildKeepingView(const QPointF& shift);
     void finishBoardResize();
     PortItem* movablePortAt(const QPoint& viewPosition) const;
     void startPortDrag(PortItem* port);
@@ -117,6 +133,7 @@ private:
     void finishPortDrag();
     std::optional<PinType> portStripAt(const QPoint& viewPosition) const;
     void showPortMenu(PinType side, const QPoint& viewPosition);
+    void renamePort(PortItem* port);
     void changePorts(const std::function<bool()>& change);
     void applyZoom();
     void addZoomShortcuts();
@@ -291,8 +308,9 @@ private:
     EditCallback projectReplacedCallback;
     ModuleCallback moduleOpenRequested;
     EditCallback leaveRequested;
-    ResizeEdge activeResize = ResizeEdge::None;
+    int activeResize = NoEdge;
     PortItem* draggedPort = nullptr;
+    bool portDragMoved = false;
     bool viewCentered = false;
     QList<QAction*> editActions;
     bool contextMenuActive = false;
@@ -303,7 +321,6 @@ private:
     std::vector<DraggedWireEnd> draggedWireEnds;
     std::vector<WireItem*> joints;
     std::vector<PortItem*> portItems;
-    std::vector<DraggedWireEnd> resizedWireEnds;
 
     std::string placeDefinitionId;
     QGraphicsRectItem* ghost = nullptr;

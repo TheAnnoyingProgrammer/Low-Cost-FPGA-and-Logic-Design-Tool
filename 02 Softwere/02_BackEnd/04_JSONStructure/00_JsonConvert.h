@@ -11,12 +11,14 @@ Json toJson(const Symbol& symbol);
 Json toJson(const Wire& wire);
 Json toJson(const Instance& instance);
 Json toJson(const Definition& definition);
+Json toJson(const Port& port);
 
 Pin pinFromJson(const Json& json);
 Symbol symbolFromJson(const Json& json);
 Wire wireFromJson(const Json& json);
 Instance instanceFromJson(const Json& json);
 Definition definitionFromJson(const Json& json);
+Port portFromJson(const Json& json);
 
 template <typename T>
 Json toJsonArray(const std::vector<T>& items)

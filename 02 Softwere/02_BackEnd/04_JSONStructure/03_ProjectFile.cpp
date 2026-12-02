@@ -42,7 +42,7 @@ void fillProjectFromJson(Project& project, const Json& json)
     project.boardWidth = json.value("width", project.kind == DocumentKind::Module ? BoardLayout::ModuleWidth
                                                                                   : BoardLayout::ProjectWidth);
     fillPortsFromJson(project, json);
-    project.moduleHeight = json.value("height", 0.0);
+    project.storedHeight = json.value("height", 0.0);
     fillModulesFromJson(project, json);
     for (const std::string& libraryPath : json.value("libraries", std::vector<std::string>{}))
         importLibrary(project, libraryPath);
