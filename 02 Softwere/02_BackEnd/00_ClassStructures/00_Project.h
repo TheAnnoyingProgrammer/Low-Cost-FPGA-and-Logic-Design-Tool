@@ -17,6 +17,7 @@ public:
 
     static Project makeModule(const std::string& name, int inputCount, int outputCount);
     static Project makeStateMachine(const std::string& name, int inputCount, int outputCount);
+    static Project makeSimulation();
     static Project fromDefinition(const Definition& module, const Project& parent);
 
     std::string name;
@@ -41,6 +42,7 @@ public:
 
     bool isModuleLike() const;
     bool isStateMachine() const;
+    bool isSimulation() const;
     int dataInputCount() const;
     void syncMachineSignals();
     double boardHeight() const;

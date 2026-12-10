@@ -36,7 +36,21 @@ enum class DocumentKind
 {
     Project,
     Module,
-    StateMachine
+    StateMachine,
+    Simulation
+};
+
+enum class SignalMode
+{
+    Clock,
+    Pattern
+};
+
+struct SignalSettings
+{
+    SignalMode mode = SignalMode::Clock;
+    double frequency = 1.0;
+    std::string pattern = "1100";
 };
 
 inline const std::string clockPortName = "clk";

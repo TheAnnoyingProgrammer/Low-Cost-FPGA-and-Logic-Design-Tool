@@ -1,4 +1,5 @@
 #include "00_PipelineBar.h"
+#include <QAction>
 #include <QEvent>
 #include <QHBoxLayout>
 #include <QPushButton>
@@ -71,8 +72,9 @@ QWidget* makeBarContent(QWidget* parent, StageProgressBar* progressBar, QPushBut
     return content;
 }
 
-void refreshPipelineBar(StageProgressBar* progressBar, QPushButton* programButton, const Pipeline& pipeline)
+void refreshPipelineBar(QAction* content, StageProgressBar* progressBar, QPushButton* programButton, const Pipeline& pipeline)
 {
+    content->setVisible(pipeline.isAvailable());
     for (int i = 0; i < static_cast<int>(progressSectionNames.size()); ++i)
         progressBar->setSectionStatus(i, pipeline.stageStatus(i));
     programButton->setEnabled(!pipeline.isRunning());
@@ -83,12 +85,12 @@ void buildPipelineBar(QToolBar* bar, Pipeline& pipeline)
 {
     auto* progressBar = new StageProgressBar(progressSectionNames, bar);
     QPushButton* programButton = makeProgramButton(bar);
-    bar->addWidget(makeBarContent(bar, progressBar, programButton));
+    QAction* content = bar->addWidget(makeBarContent(bar, progressBar, programButton));
     new ProgressWidthTracker(bar, progressBar);
     QObject::connect(programButton, &QPushButton::clicked, bar, [&pipeline]() { pipeline.runAll(); });
 
-    refreshPipelineBar(progressBar, programButton, pipeline);
-    pipeline.onStatusChanged([progressBar, programButton, &pipeline]() {
-        refreshPipelineBar(progressBar, programButton, pipeline);
+    refreshPipelineBar(content, progressBar, programButton, pipeline);
+    pipeline.onStatusChanged([content, progressBar, programButton, &pipeline]() {
+        refreshPipelineBar(content, progressBar, programButton, pipeline);
     });
 }

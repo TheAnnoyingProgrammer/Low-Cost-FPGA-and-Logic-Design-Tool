@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <string>
 #include "05_Support.h"
 
@@ -14,4 +15,5 @@ public:
     std::string definitionId;
     const Definition* definition;
     Point position;
+    std::optional<SignalSettings> signal;
 };

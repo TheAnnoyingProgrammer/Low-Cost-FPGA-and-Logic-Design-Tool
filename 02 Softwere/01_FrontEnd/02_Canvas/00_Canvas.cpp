@@ -5,6 +5,8 @@
 #include "04_StateItem.h"
 #include "05_TransitionItem.h"
 #include "06_StateDialogs.h"
+#include "07_PeripheralItem.h"
+#include "08_SignalDialog.h"
 #include <QAction>
 #include <QInputDialog>
 #include <QLineEdit>
@@ -30,6 +32,7 @@
 #include <limits>
 #include <queue>
 #include "02_BackEnd/00_ClassStructures/00_Project.h"
+#include "02_BackEnd/02_Simulation/00_Simulator.h"
 
 namespace
 {
@@ -566,6 +569,80 @@ void Canvas::addModuleActions(QMenu& menu, int instanceIndex)
     connect(menu.addAction("Create Variant..."), &QAction::triggered, this, [this, instanceIndex]() { createVariantOf(instanceIndex); });
 }
 
+void Canvas::addSignalAction(QMenu& menu, int instanceIndex)
+{
+    if (!isSignalGenerator(instanceIndex)) return;
+    menu.addSeparator();
+    connect(menu.addAction("Signal Settings..."), &QAction::triggered, this, [this, instanceIndex]() { editSignalOf(instanceIndex); });
+}
+
+bool Canvas::isSignalGenerator(int instanceIndex) const
+{
+    return peripheralTypeOf(project.instances[instanceIndex].definitionId) == PeripheralType::SignalGenerator;
+}
+
+bool Canvas::editSignalAt(const QPoint& viewPosition)
+{
+    auto* gate = qgraphicsitem_cast<GateItem*>(topItemNear(viewPosition));
+    if (!gate || !isSignalGenerator(gate->index())) return false;
+    cancelCurrentAction();
+    editSignalOf(gate->index());
+    return true;
+}
+
+void Canvas::editSignalOf(int instanceIndex)
+{
+    const std::optional<SignalSettings> chosen =
+        editSignalDialog(this, project.instances[instanceIndex].signal.value_or(SignalSettings{}));
+    if (!chosen) return;
+    notifyBeforeChange();
+    project.instances[instanceIndex].signal = *chosen;
+    rebuild();
+}
+
+void Canvas::attachPeripheral(GateSymbolItem* body, const std::string& definitionId)
+{
+    if (const std::optional<PeripheralType> type = peripheralTypeOf(definitionId)) new PeripheralItem(*type, project, body);
+}
+
+void Canvas::onInstancePressed(PressCallback callback)
+{
+    instancePressed = std::move(callback);
+}
+
+void Canvas::showSimulation(const Simulator* running)
+{
+    cancelAction();
+    graphicsScene->clearSelection();
+    simulator = running;
+    pressedInstance = -1;
+    if (simulator) setTool(Tool::Select);
+    refreshSimulation();
+}
+
+void Canvas::refreshSimulation()
+{
+    for (WireItem* wire : wires)
+        wire->setLevel(simulator ? std::optional<bool>(simulator->wireLevel(wire->index())) : std::nullopt);
+    for (GateItem* gate : gates)
+        for (QGraphicsItem* child : gate->childItems())
+            if (auto* peripheral = qgraphicsitem_cast<PeripheralItem*>(child)) peripheral->showFrom(simulator);
+}
+
+void Canvas::simulationPress(const QPoint& viewPosition)
+{
+    auto* gate = qgraphicsitem_cast<GateItem*>(topItemNear(viewPosition));
+    if (!gate || !instancePressed) return;
+    pressedInstance = gate->index();
+    instancePressed(pressedInstance, true);
+}
+
+void Canvas::simulationRelease()
+{
+    if (pressedInstance >= 0 && instancePressed) instancePressed(pressedInstance, false);
+    pressedInstance = -1;
+}
+
 void Canvas::renameModuleOf(int instanceIndex)
 {
     const QString current = QString::fromStdString(project.instances[instanceIndex].definition->name);
@@ -919,6 +996,7 @@ void Canvas::changePorts(const std::function<bool()>& change)
     }
     rebuildPorts();
     rebuildMachineItems();
+    refreshSimulation();
     graphicsScene->update();
 }
 
@@ -929,6 +1007,7 @@ void Canvas::onToolChanged(ToolChanged callback)
 
 void Canvas::setTool(Tool newTool, const std::string& definitionId)
 {
+    if (simulator) newTool = Tool::Select;
     cancelAction();
     tool = newTool;
     placeDefinitionId = newTool == Tool::Place ? definitionId : std::string();
@@ -971,6 +1050,11 @@ void Canvas::mousePressEvent(QMouseEvent* event)
     if (event->button() == Qt::RightButton)
     {
         startPan(event->pos());
+        return;
+    }
+    if (simulator)
+    {
+        if (event->button() == Qt::LeftButton) simulationPress(event->pos());
         return;
     }
     if (event->button() != Qt::LeftButton)
@@ -1111,6 +1195,11 @@ void Canvas::mouseMoveEvent(QMouseEvent* event)
 
 void Canvas::mouseReleaseEvent(QMouseEvent* event)
 {
+    if (simulator && event->button() == Qt::LeftButton)
+    {
+        simulationRelease();
+        return;
+    }
     if (activeResize != NoEdge && event->button() == Qt::LeftButton)
         finishBoardResize();
     else if (draggedPort && event->button() == Qt::LeftButton)
@@ -1121,7 +1210,7 @@ void Canvas::mouseReleaseEvent(QMouseEvent* event)
     {
         const bool moved = panMoved();
         stopPan();
-        if (moved) return;
+        if (moved || simulator) return;
         if (isStateMachine())
         {
             if (!showMachineMenu(event->pos())) showMachinePinMenu(event->pos());
@@ -1153,6 +1242,12 @@ void Canvas::mouseReleaseEvent(QMouseEvent* event)
 
 void Canvas::mouseDoubleClickEvent(QMouseEvent* event)
 {
+    if (simulator)
+    {
+        if (event->button() == Qt::LeftButton) simulationPress(event->pos());
+        return;
+    }
+    if (event->button() == Qt::LeftButton && !drawingWire() && editSignalAt(event->pos())) return;
     if (isStateMachine() && event->button() == Qt::LeftButton && connectFrom < 0 && editMachineItemAt(event->pos())) return;
     if (event->button() == Qt::LeftButton && !drawingWire() && openModuleAt(event->pos())) return;
     if (event->button() == Qt::LeftButton && !drawingWire() && !pinAt(event->pos()))
@@ -1318,7 +1413,7 @@ void Canvas::drawBackground(QPainter* painter, const QRectF& rect)
     painter->drawPoints(dots.data(), static_cast<int>(dots.size()));
 
     const QColor stripColour = project.isModuleLike() ? moduleStripColour : projectStripColour;
-    if (!isStateMachine())
+    if (!isStateMachine() && !project.isSimulation())
     {
         painter->fillRect(QRectF(0, 0, Board::PortZone, boardHeight()), stripColour);
         painter->fillRect(QRectF(boardWidth() - Board::PortZone, 0, Board::PortZone, boardHeight()), stripColour);
@@ -1978,7 +2073,9 @@ void Canvas::createGhost(const std::string& definitionId)
     const Definition* definition = project.findDefinition(definitionId);
     if (!definition) return;
 
-    ghost = new GateSymbolItem(*definition, GateSymbolItem::PinStyle::PreviewOnly);
+    auto* preview = new GateSymbolItem(*definition, GateSymbolItem::PinStyle::PreviewOnly);
+    attachPeripheral(preview, definitionId);
+    ghost = preview;
     ghost->setZValue(10);
     graphicsScene->addItem(ghost);
 
@@ -2004,6 +2101,7 @@ void Canvas::addGateAt(const std::string& definitionId, const QPointF& position)
     if (!instance || !instance->definition) return;
 
     auto* gate = new GateItem(static_cast<int>(gates.size()), *instance->definition, project);
+    attachPeripheral(gate, definitionId);
     gate->setPos(position);
     graphicsScene->addItem(gate);
     gates.push_back(gate);
@@ -2108,6 +2206,7 @@ void Canvas::rebuild()
     {
         const Instance& instance = project.instances[i];
         auto* gate = new GateItem(i, *instance.definition, project);
+        attachPeripheral(gate, instance.definitionId);
         gate->setPos(instance.position.x, instance.position.y);
         graphicsScene->addItem(gate);
         gates.push_back(gate);
@@ -2255,7 +2354,11 @@ void Canvas::showEditMenu(const QPoint& viewPosition)
     selectAt(viewPosition, false);
     QMenu menu(this);
     menu.addActions(editActions);
-    if (auto* gate = qgraphicsitem_cast<GateItem*>(topItemNear(viewPosition))) addModuleActions(menu, gate->index());
+    if (auto* gate = qgraphicsitem_cast<GateItem*>(topItemNear(viewPosition)))
+    {
+        addModuleActions(menu, gate->index());
+        addSignalAction(menu, gate->index());
+    }
     contextScenePosition = mapToScene(viewPosition);
     contextMenuActive = true;
     menu.exec(viewport()->mapToGlobal(viewPosition));

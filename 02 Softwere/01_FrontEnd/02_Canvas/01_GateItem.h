@@ -24,11 +24,14 @@ public:
     GateSymbolItem(const Definition& definition, PinStyle pinStyle);
     int type() const override { return Type; }
 
+    void hideLabel();
     void paint(QPainter* painter, const QStyleOptionGraphicsItem* option, QWidget* widget) override;
 
 private:
     void addLabel(const Definition& definition);
     void addPins(const Definition& definition, PinStyle pinStyle);
+
+    QGraphicsSimpleTextItem* label = nullptr;
 };
 
 class GateItem : public GateSymbolItem

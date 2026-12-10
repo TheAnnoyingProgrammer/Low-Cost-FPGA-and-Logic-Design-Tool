@@ -2,6 +2,7 @@
 
 #include <QGraphicsLineItem>
 #include <QPen>
+#include <optional>
 
 class Project;
 
@@ -23,6 +24,7 @@ public:
     void setStartPoint(const QPointF& point);
     void setEndPoint(const QPointF& point);
     void setEnds(const QPointF& start, const QPointF& end);
+    void setLevel(std::optional<bool> newLevel);
 
     QRectF boundingRect() const override;
     QPainterPath shape() const override;
@@ -31,4 +33,5 @@ public:
 private:
     int wireIndex;
     Project& project;
+    std::optional<bool> level;
 };

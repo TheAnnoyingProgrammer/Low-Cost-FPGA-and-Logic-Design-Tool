@@ -27,9 +27,11 @@ namespace
 const QString applicationTitle = "BuddyBoard IDE";
 const QString projectExtension = ".bbproj";
 const QString moduleExtension = ".bbmod";
+const QString simulationExtension = ".bbsim";
 const QString projectFileFilter = "BuddyBoard Project (*.bbproj)";
 const QString moduleFileFilter = "BuddyBoard Module (*.bbmod)";
-const QString anyFileFilter = "BuddyBoard Files (*.bbproj *.bbmod)";
+const QString simulationFileFilter = "BuddyBoard Simulation (*.bbsim)";
+const QString anyFileFilter = "BuddyBoard Files (*.bbproj *.bbmod *.bbsim)";
 const QString defaultModuleName = "Module";
 const QString defaultStateMachineName = "StateMachine";
 const int defaultModuleInputs = 2;
@@ -118,11 +120,14 @@ bool writeProjectTo(FileState& state, const QString& path)
 
 bool saveProjectAs(FileState& state)
 {
+    const bool isSimulation = state.workspace.mainProject().isSimulation();
+    const QString extension = isSimulation ? simulationExtension : projectExtension;
     const QString suggestedPath = startingDirectory(state) + "/"
-                                  + QString::fromStdString(state.workspace.mainProject().name) + projectExtension;
-    const QString path = QFileDialog::getSaveFileName(state.window, "Save Project As", suggestedPath, projectFileFilter);
+                                  + QString::fromStdString(state.workspace.mainProject().name) + extension;
+    const QString path = QFileDialog::getSaveFileName(state.window, isSimulation ? "Save Simulation As" : "Save Project As",
+                                                      suggestedPath, isSimulation ? simulationFileFilter : projectFileFilter);
     if (path.isEmpty()) return false;
-    return writeProjectTo(state, withExtension(path, projectExtension));
+    return writeProjectTo(state, withExtension(path, extension));
 }
 
 bool saveCurrentProject(FileState& state)
@@ -176,6 +181,14 @@ void newProject(FileState& state)
     if (!confirmDiscardChanges(state)) return;
     state.workspace.dropModuleLevels();
     resetProject(state.workspace.mainProject());
+    showReplacedProject(state);
+}
+
+void newSimulation(FileState& state)
+{
+    if (!confirmDiscardChanges(state)) return;
+    state.workspace.dropModuleLevels();
+    state.workspace.mainProject() = Project::makeSimulation();
     showReplacedProject(state);
 }
 
@@ -270,7 +283,8 @@ void openProjectFile(FileState& state, const QString& path)
 void openFile(FileState& state)
 {
     const QString path = QFileDialog::getOpenFileName(state.window, "Open", startingDirectory(state),
-                                                      anyFileFilter + ";;" + projectFileFilter + ";;" + moduleFileFilter);
+                                                      anyFileFilter + ";;" + projectFileFilter + ";;" + moduleFileFilter
+                                                          + ";;" + simulationFileFilter);
     if (path.isEmpty()) return;
     rememberDirectory(state, path);
 
@@ -334,6 +348,7 @@ void buildFileMenu(QMenuBar* menuBar, Workspace& workspace, Pipeline& pipeline)
     addFileAction(menu, "New Project", QKeySequence::New, [state]() { newProject(*state); });
     addFileAction(menu, "New Module...", QKeySequence("Ctrl+Shift+N"), [state]() { newModule(*state); });
     addFileAction(menu, "New State Machine...", QKeySequence("Ctrl+Shift+M"), [state]() { newStateMachine(*state); });
+    addFileAction(menu, "New Simulation", QKeySequence("Ctrl+Alt+N"), [state]() { newSimulation(*state); });
     addFileAction(menu, "Open...", QKeySequence::Open, [state]() { openFile(*state); });
     addFileAction(menu, "Import Module...", QKeySequence("Ctrl+I"), [state]() { importModuleFile(*state); });
     menu->addSeparator();

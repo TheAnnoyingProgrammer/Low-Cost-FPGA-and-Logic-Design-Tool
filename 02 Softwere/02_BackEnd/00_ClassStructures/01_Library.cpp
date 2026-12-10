@@ -1,4 +1,5 @@
 #include "01_Library.h"
+#include "08_Peripheral.h"
 
 Library Library::makePrimitive()
 {
@@ -7,6 +8,14 @@ Library Library::makePrimitive()
                           GateType::NAND, GateType::NOR, GateType::XNOR })
         primitive.add(Definition::makeGate(type));
     return primitive;
+}
+
+Library Library::makeSimulation()
+{
+    Library simulation(simulationLibraryName);
+    for (PeripheralType type : allPeripheralTypes())
+        simulation.add(makePeripheral(type));
+    return simulation;
 }
 
 Library::Library(const std::string& name)

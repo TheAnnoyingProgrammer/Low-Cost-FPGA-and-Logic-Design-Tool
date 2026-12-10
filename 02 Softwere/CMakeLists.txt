@@ -2,6 +2,8 @@ cmake_minimum_required(VERSION 3.16)
 
 project(BuddyBoard_v1 VERSION 0.1 LANGUAGES CXX)
 
+set(CMAKE_CXX_USE_RESPONSE_FILE_FOR_OBJECTS ON)
+
 set(CMAKE_AUTOUIC ON)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
@@ -38,6 +40,10 @@ set(PROJECT_SOURCES
     01_FrontEnd/02_Canvas/05_TransitionItem.cpp
     01_FrontEnd/02_Canvas/06_StateDialogs.h
     01_FrontEnd/02_Canvas/06_StateDialogs.cpp
+    01_FrontEnd/02_Canvas/07_PeripheralItem.h
+    01_FrontEnd/02_Canvas/07_PeripheralItem.cpp
+    01_FrontEnd/02_Canvas/08_SignalDialog.h
+    01_FrontEnd/02_Canvas/08_SignalDialog.cpp
     01_FrontEnd/03_ComponentBar/00_ComponentBar.h
     01_FrontEnd/03_ComponentBar/00_ComponentBar.cpp
     02_BackEnd/01_VerilogProcessing/00_Pipeline.h
@@ -46,6 +52,8 @@ set(PROJECT_SOURCES
     01_FrontEnd/04_PipelineBar/00_PipelineBar.cpp
     01_FrontEnd/04_PipelineBar/01_StageProgressBar.h
     01_FrontEnd/04_PipelineBar/01_StageProgressBar.cpp
+    01_FrontEnd/05_SimulationBar/00_SimulationBar.h
+    01_FrontEnd/05_SimulationBar/00_SimulationBar.cpp
     01_FrontEnd/09_Icons/00_Icons.qrc
     02_BackEnd/00_ClassStructures/00_Project.h
     02_BackEnd/00_ClassStructures/00_Project.cpp
@@ -63,6 +71,10 @@ set(PROJECT_SOURCES
     02_BackEnd/00_ClassStructures/06_Node.cpp
     02_BackEnd/00_ClassStructures/07_StateMachine.h
     02_BackEnd/00_ClassStructures/07_StateMachine.cpp
+    02_BackEnd/00_ClassStructures/08_Peripheral.h
+    02_BackEnd/00_ClassStructures/08_Peripheral.cpp
+    02_BackEnd/02_Simulation/00_Simulator.h
+    02_BackEnd/02_Simulation/00_Simulator.cpp
     02_BackEnd/04_JSONStructure/json.hpp
     02_BackEnd/04_JSONStructure/00_JsonConvert.h
     02_BackEnd/04_JSONStructure/00_JsonConvert.cpp

@@ -578,9 +578,14 @@ bool Pipeline::isRunning() const
     return std::find(statuses.begin(), statuses.end(), StageStatus::Running) != statuses.end();
 }
 
+bool Pipeline::isAvailable() const
+{
+    return !project.isSimulation();
+}
+
 bool Pipeline::canRun(int stageIndex) const
 {
-    if (isRunning()) return false;
+    if (isRunning() || !isAvailable()) return false;
     return std::all_of(statuses.begin(), statuses.begin() + stageIndex,
                        [](StageStatus status) { return status == StageStatus::Succeeded; });
 }

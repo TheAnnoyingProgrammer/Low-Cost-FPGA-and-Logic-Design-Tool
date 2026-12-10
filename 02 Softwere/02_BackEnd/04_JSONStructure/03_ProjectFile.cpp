@@ -23,11 +23,13 @@ void rememberLibraryPath(Project& project, const std::string& libraryPath)
 const std::string moduleKindText = "module";
 const std::string projectKindText = "project";
 const std::string stateMachineKindText = "statemachine";
+const std::string simulationKindText = "simulation";
 
 DocumentKind kindFromText(const std::string& text)
 {
     if (text == moduleKindText) return DocumentKind::Module;
     if (text == stateMachineKindText) return DocumentKind::StateMachine;
+    if (text == simulationKindText) return DocumentKind::Simulation;
     return DocumentKind::Project;
 }
 
@@ -35,6 +37,7 @@ std::string kindToText(DocumentKind kind)
 {
     if (kind == DocumentKind::Module) return moduleKindText;
     if (kind == DocumentKind::StateMachine) return stateMachineKindText;
+    if (kind == DocumentKind::Simulation) return simulationKindText;
     return projectKindText;
 }
 
@@ -54,6 +57,7 @@ void fillProjectFromJson(Project& project, const Json& json)
 {
     project.name = json.value("name", "Untitled");
     project.kind = kindFromText(json.value("kind", projectKindText));
+    if (project.isSimulation()) project.addLibrary(Library::makeSimulation());
     project.boardWidth = json.value("width", project.isModuleLike() ? BoardLayout::ModuleWidth : BoardLayout::ProjectWidth);
     fillPortsFromJson(project, json);
     project.storedHeight = json.value("height", 0.0);

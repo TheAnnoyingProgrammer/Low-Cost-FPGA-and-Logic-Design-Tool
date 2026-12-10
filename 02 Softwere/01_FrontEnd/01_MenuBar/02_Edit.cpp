@@ -8,6 +8,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include "01_FrontEnd/00_MainWindow/01_Workspace.h"
 #include "01_FrontEnd/02_Canvas/00_Canvas.h"
 #include "02_BackEnd/00_ClassStructures/00_Project.h"
@@ -31,6 +32,7 @@ struct ClipboardGate
 {
     std::string definitionId;
     Point position;
+    std::optional<SignalSettings> signal;
 };
 
 struct Clipboard
@@ -157,7 +159,7 @@ Clipboard copyItems(const Project& project, const std::vector<int>& gateIndices,
 {
     Clipboard copied;
     for (int index : gateIndices)
-        copied.gates.push_back({ project.instances[index].definitionId, project.instances[index].position });
+        copied.gates.push_back({ project.instances[index].definitionId, project.instances[index].position, project.instances[index].signal });
     for (int index : wireIndices)
         copied.wires.push_back(project.wires[index]);
     return copied;
@@ -183,8 +185,11 @@ PastedItems addClipboardItems(EditState& state, const Clipboard& clipboard, cons
     PastedItems pasted;
     const Point shift{ offset.x(), offset.y() };
     for (const ClipboardGate& gate : clipboard.gates)
-        if (state.project.place(gate.definitionId, gate.position + shift))
+        if (Instance* placed = state.project.place(gate.definitionId, gate.position + shift))
+        {
+            placed->signal = gate.signal;
             pasted.gateIndices.push_back(static_cast<int>(state.project.instances.size()) - 1);
+        }
     for (const Wire& wire : clipboard.wires)
     {
         state.project.addWire(wire.start + shift, wire.end + shift);
@@ -277,7 +282,10 @@ void registerCanvas(EditorStates& editor, Canvas* canvas, QMenu* menu)
 
 std::function<void()> onCurrent(const std::shared_ptr<EditorStates>& editor, void (*action)(EditState&))
 {
-    return [editor, action]() { action(editor->current()); };
+    return [editor, action]() {
+        EditState& state = editor->current();
+        if (!state.canvas->isSimulating()) action(state);
+    };
 }
 }
 
@@ -295,7 +303,10 @@ void buildEditMenu(QMenuBar* menuBar, Workspace& workspace)
     actions.paste = addEditAction(menu, "Paste", QKeySequence("Ctrl+V"), onCurrent(editor, paste));
     actions.remove = addEditAction(menu, "Delete", QKeySequence(Qt::Key_Delete), onCurrent(editor, deleteSelection));
     menu->addSeparator();
-    addEditAction(menu, "Select All", QKeySequence::SelectAll, [editor]() { editor->current().canvas->selectAll(); });
+    addEditAction(menu, "Select All", QKeySequence::SelectAll, [editor]() {
+        Canvas* canvas = editor->current().canvas;
+        if (!canvas->isSimulating()) canvas->selectAll();
+    });
 
     workspace.onCanvasCreated([editor, menu](Canvas* canvas) { registerCanvas(*editor, canvas, menu); });
     workspace.onCanvasDestroyed([editor](Canvas* canvas) { editor->states.erase(canvas); });

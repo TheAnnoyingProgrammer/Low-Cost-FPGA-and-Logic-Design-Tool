@@ -47,13 +47,18 @@ GateSymbolItem::GateSymbolItem(const Definition& definition, PinStyle pinStyle)
 
 void GateSymbolItem::addLabel(const Definition& definition)
 {
-    auto* label = new QGraphicsSimpleTextItem(QString::fromStdString(definition.name), this);
+    label = new QGraphicsSimpleTextItem(QString::fromStdString(definition.name), this);
     QFont font = label->font();
     font.setPixelSize(Board::TextSize);
     label->setFont(font);
     label->setBrush(textColour);
     const QRectF textBox = label->boundingRect();
     label->setPos((rect().width() - textBox.width()) / 2, (rect().height() - textBox.height()) / 2);
+}
+
+void GateSymbolItem::hideLabel()
+{
+    if (label) label->hide();
 }
 
 void GateSymbolItem::addPins(const Definition& definition, PinStyle pinStyle)

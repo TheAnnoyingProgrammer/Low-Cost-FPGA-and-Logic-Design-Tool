@@ -10,6 +10,7 @@
 #include "01_FrontEnd/00_MainWindow/01_Workspace.h"
 #include "01_FrontEnd/02_Canvas/00_Canvas.h"
 #include "02_BackEnd/00_ClassStructures/00_Project.h"
+#include "02_BackEnd/00_ClassStructures/08_Peripheral.h"
 
 namespace
 {
@@ -17,6 +18,14 @@ const std::string primitiveLibraryName = "Primitive";
 const std::vector<std::string> mainGateNames{ "NOT", "AND", "OR", "XOR" };
 const QString stateKey = "state";
 const QString placePrefix = "place:";
+
+struct ModeItems
+{
+    std::vector<QAction*> gateOnly;
+    std::vector<QAction*> circuitOnly;
+    std::vector<QAction*> machineOnly;
+    std::vector<QAction*> simulationOnly;
+};
 
 QString keyFor(Canvas::Tool tool, const std::string& definitionId)
 {
@@ -89,11 +98,22 @@ void clearMenu(QMenu* menu, QActionGroup* group)
     }
 }
 
+std::vector<QAction*> addPeripheralTools(QToolBar* bar, QActionGroup* group)
+{
+    std::vector<QAction*> tools;
+    for (PeripheralType type : allPeripheralTypes())
+    {
+        const std::string name = peripheralName(type);
+        tools.push_back(addTool(bar, group, QString::fromStdString(name), placeKey(simulationLibraryName, name)));
+    }
+    return tools;
+}
+
 void fillOtherGatesMenu(QMenu* menu, QActionGroup* group, const Project& project)
 {
     clearMenu(menu, group);
     for (const auto& [libraryName, library] : project.libraries)
-        if (libraryName != modulesLibraryName)
+        if (libraryName != modulesLibraryName && libraryName != simulationLibraryName)
             for (const auto& [definitionName, definition] : library.getDefinitions())
                 if (!isMainGate(libraryName, definitionName))
                     addTool(menu, group, QString::fromStdString(definitionName), placeKey(libraryName, definitionName));
@@ -139,12 +159,14 @@ void showConnectToolAs(QAction* connectTool, bool isMachine)
     connectTool->setToolTip(name);
 }
 
-void updateToolAvailability(QActionGroup* group, const std::vector<QAction*>& gateOnlyItems,
-                            const std::vector<QAction*>& machineOnlyItems, const Project& project)
+void updateToolAvailability(QActionGroup* group, const ModeItems& items, const Project& project)
 {
     const bool isMachine = project.isStateMachine();
-    for (QAction* item : gateOnlyItems) item->setVisible(!isMachine);
-    for (QAction* item : machineOnlyItems) item->setVisible(isMachine);
+    const bool isSimulation = project.isSimulation();
+    for (QAction* item : items.gateOnly) item->setVisible(!isMachine && !isSimulation);
+    for (QAction* item : items.circuitOnly) item->setVisible(!isMachine);
+    for (QAction* item : items.machineOnly) item->setVisible(isMachine);
+    for (QAction* item : items.simulationOnly) item->setVisible(isSimulation);
     for (QAction* action : group->actions())
         if (action->data().toString() == "wire") showConnectToolAs(action, isMachine);
 }
@@ -161,13 +183,14 @@ void buildComponentBar(QToolBar* bar, Workspace& workspace)
     addIconTool(bar, group, "Delete", "delete");
     bar->addSeparator();
 
-    std::vector<QAction*> gateOnlyItems;
+    ModeItems items;
     const int actionsBeforeGates = static_cast<int>(group->actions().size());
     addMainGates(bar, group, workspace.mainProject());
-    for (int i = actionsBeforeGates; i < static_cast<int>(group->actions().size()); ++i) gateOnlyItems.push_back(group->actions()[i]);
-    QMenu* otherGates = addDropdownButton(bar, "Other Gates", gateOnlyItems);
-    QMenu* myModules = addDropdownButton(bar, "My Modules", gateOnlyItems);
-    const std::vector<QAction*> machineOnlyItems{ addTool(bar, group, "New State", stateKey) };
+    for (int i = actionsBeforeGates; i < static_cast<int>(group->actions().size()); ++i) items.gateOnly.push_back(group->actions()[i]);
+    QMenu* otherGates = addDropdownButton(bar, "Other Gates", items.gateOnly);
+    QMenu* myModules = addDropdownButton(bar, "My Modules", items.circuitOnly);
+    items.machineOnly.push_back(addTool(bar, group, "New State", stateKey));
+    items.simulationOnly = addPeripheralTools(bar, group);
 
     QObject::connect(group, &QActionGroup::triggered, bar, [&workspace](QAction* action) {
         Canvas* canvas = workspace.currentCanvas();
@@ -181,13 +204,13 @@ void buildComponentBar(QToolBar* bar, Workspace& workspace)
         });
     });
 
-    workspace.onCurrentChanged([&workspace, group, otherGates, myModules, gateOnlyItems, machineOnlyItems]() {
+    workspace.onCurrentChanged([&workspace, group, otherGates, myModules, items]() {
         fillOtherGatesMenu(otherGates, group, workspace.currentProject());
         fillModulesMenu(myModules, group, workspace.currentProject());
-        updateToolAvailability(group, gateOnlyItems, machineOnlyItems, workspace.currentProject());
+        updateToolAvailability(group, items, workspace.currentProject());
         syncCheckedTool(group, workspace.currentCanvas()->currentTool(), {});
     });
     fillOtherGatesMenu(otherGates, group, workspace.currentProject());
     fillModulesMenu(myModules, group, workspace.currentProject());
-    updateToolAvailability(group, gateOnlyItems, machineOnlyItems, workspace.currentProject());
+    updateToolAvailability(group, items, workspace.currentProject());
 }

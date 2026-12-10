@@ -4,6 +4,7 @@
 namespace
 {
 const char idSeparator = ':';
+const std::string defaultSimulationName = "Simulation";
 
 std::string libraryPart(const std::string& definitionId)
 {
@@ -50,6 +51,16 @@ Project Project::makeStateMachine(const std::string& name, int inputCount, int o
     ::layoutPorts(machine.ports, machine.boardWidth, false);
     machine.storedHeight = std::max(autoBoardHeight(machine.ports), BoardLayout::StateMachineMinimumHeight);
     return machine;
+}
+
+Project Project::makeSimulation()
+{
+    Project simulation;
+    simulation.kind = DocumentKind::Simulation;
+    simulation.name = defaultSimulationName;
+    simulation.ports.clear();
+    simulation.addLibrary(Library::makeSimulation());
+    return simulation;
 }
 
 Project Project::fromDefinition(const Definition& module, const Project& parent)
@@ -106,12 +117,17 @@ void Project::setDefaultPorts(int inputCount, int outputCount)
 
 bool Project::isModuleLike() const
 {
-    return kind != DocumentKind::Project;
+    return kind == DocumentKind::Module || kind == DocumentKind::StateMachine;
 }
 
 bool Project::isStateMachine() const
 {
     return kind == DocumentKind::StateMachine;
+}
+
+bool Project::isSimulation() const
+{
+    return kind == DocumentKind::Simulation;
 }
 
 int Project::dataInputCount() const

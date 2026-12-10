@@ -12,8 +12,10 @@
 #include "02_BackEnd/00_ClassStructures/07_StateMachine.h"
 
 class Project;
+class Simulator;
 struct Wire;
 class GateItem;
+class GateSymbolItem;
 class PinItem;
 class PortItem;
 class QGraphicsPathItem;
@@ -52,6 +54,7 @@ public:
     using EditCallback = std::function<void()>;
     using DuplicateCallback = std::function<int(int)>;
     using ModuleCallback = std::function<void(int)>;
+    using PressCallback = std::function<void(int, bool)>;
 
     explicit Canvas(Project& project, QWidget* parent = nullptr);
 
@@ -91,6 +94,11 @@ public:
     StateMachine copyMachineSelection() const;
     void pasteMachine(const StateMachine& piece);
     bool isStateMachine() const;
+
+    void showSimulation(const Simulator* running);
+    void refreshSimulation();
+    bool isSimulating() const { return simulator != nullptr; }
+    void onInstancePressed(PressCallback callback);
 
     static QPointF snapToGrid(const QPointF& point);
     static QPointF constrainGatePosition(const QPointF& position, const QSizeF& size, const Project& project);
@@ -151,6 +159,13 @@ private:
     double sideZone() const;
     void showMachinePinMenu(const QPoint& viewPosition);
     void addModuleActions(QMenu& menu, int instanceIndex);
+    void addSignalAction(QMenu& menu, int instanceIndex);
+    void attachPeripheral(GateSymbolItem* body, const std::string& definitionId);
+    void simulationPress(const QPoint& viewPosition);
+    void simulationRelease();
+    bool isSignalGenerator(int instanceIndex) const;
+    bool editSignalAt(const QPoint& viewPosition);
+    void editSignalOf(int instanceIndex);
     void renameModuleOf(int instanceIndex);
     void createVariantOf(int instanceIndex);
     void changeModules(const std::function<bool()>& change);
@@ -380,4 +395,8 @@ private:
 
     std::string placeDefinitionId;
     QGraphicsRectItem* ghost = nullptr;
+
+    const Simulator* simulator = nullptr;
+    PressCallback instancePressed;
+    int pressedInstance = -1;
 };

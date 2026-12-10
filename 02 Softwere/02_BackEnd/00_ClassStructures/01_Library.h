@@ -8,6 +8,7 @@ class Library
 {
 public:
     static Library makePrimitive();
+    static Library makeSimulation();
 
     explicit Library(const std::string& name);
 

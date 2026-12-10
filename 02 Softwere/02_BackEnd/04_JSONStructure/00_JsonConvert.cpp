@@ -11,6 +11,24 @@ PinType pinTypeFromString(const std::string& text)
 {
     return text == "output" ? PinType::Output : PinType::Input;
 }
+
+const std::string clockModeText = "clock";
+const std::string patternModeText = "pattern";
+
+Json toJson(const SignalSettings& signal)
+{
+    return { {"mode", signal.mode == SignalMode::Pattern ? patternModeText : clockModeText},
+            {"frequency", signal.frequency}, {"pattern", signal.pattern} };
+}
+
+SignalSettings signalFromJson(const Json& json)
+{
+    SignalSettings signal;
+    signal.mode = json.value("mode", clockModeText) == patternModeText ? SignalMode::Pattern : SignalMode::Clock;
+    signal.frequency = json.value("frequency", signal.frequency);
+    signal.pattern = json.value("pattern", signal.pattern);
+    return signal;
+}
 }
 
 Json toJson(const Pin& pin)
@@ -32,8 +50,10 @@ Json toJson(const Wire& wire)
 
 Json toJson(const Instance& instance)
 {
-    return { {"name", instance.name}, {"definition", instance.definitionId},
-            {"x", instance.position.x}, {"y", instance.position.y} };
+    Json json = { {"name", instance.name}, {"definition", instance.definitionId},
+                 {"x", instance.position.x}, {"y", instance.position.y} };
+    if (instance.signal) json["signal"] = toJson(*instance.signal);
+    return json;
 }
 
 Json toJson(const Port& port)
@@ -124,8 +144,9 @@ Wire wireFromJson(const Json& json)
 
 Instance instanceFromJson(const Json& json)
 {
-    return Instance(json.at("name"), json.at("definition"), nullptr,
-                    { json.at("x"), json.at("y") });
+    Instance instance(json.at("name"), json.at("definition"), nullptr, { json.at("x"), json.at("y") });
+    if (json.contains("signal") && json.at("signal").is_object()) instance.signal = signalFromJson(json.at("signal"));
+    return instance;
 }
 
 Definition definitionFromJson(const Json& json)

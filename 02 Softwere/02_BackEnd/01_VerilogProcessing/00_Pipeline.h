@@ -27,6 +27,7 @@ public:
     QString stageName(int stageIndex) const;
     StageStatus stageStatus(int stageIndex) const;
     bool isRunning() const;
+    bool isAvailable() const;
     bool canRun(int stageIndex) const;
 
     void runStage(int stageIndex, StageFinished onFinished = {});

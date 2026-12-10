@@ -61,6 +61,7 @@ std::string Workspace::location() const
 
 void Workspace::enterModule(int instanceIndex)
 {
+    if (currentCanvas()->isSimulating()) return;
     const Definition* module = currentProject().instances[instanceIndex].definition;
     if (module && module->isModule()) enterDefinition(*module);
 }

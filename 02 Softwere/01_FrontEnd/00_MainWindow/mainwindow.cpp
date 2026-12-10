@@ -3,6 +3,7 @@
 #include "../01_MenuBar/00_MenuBar.h"
 #include "../03_ComponentBar/00_ComponentBar.h"
 #include "../04_PipelineBar/00_PipelineBar.h"
+#include "../05_SimulationBar/00_SimulationBar.h"
 #include <QToolBar>
 
 MainWindow::MainWindow(QWidget *parent)
@@ -17,6 +18,7 @@ MainWindow::MainWindow(QWidget *parent)
     QToolBar* componentBar = addToolBar("Components");
     buildComponentBar(componentBar, *workspace);
     buildPipelineBar(componentBar, pipeline);
+    buildSimulationBar(componentBar, *workspace);
 
     buildMenuBar(menuBar(), *workspace, pipeline);
 }
